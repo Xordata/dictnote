@@ -1034,11 +1034,12 @@ public class MainForm : Form
     string lastLang = "auto";
     bool langBusy;
     ComboBox cbLang, cbLang2;
+    CheckBox chkShow;
+    string fullText = ""; // канонический текст диктовки (всегда с таймкодами, если они генерировались)
     TextBox txtFile;
     ToolStripStatusLabel statusLabel, progLabel, linkSettings, linkAbout;
     ToolStripProgressBar levelBar, fileBar;
     System.Windows.Forms.Timer saveTimer, autosaveTimer;
-    int committedLen;
     DictEngine engine;
     string logDir;
     List<Packs.PackInfo> packs = new List<Packs.PackInfo>();
@@ -1107,7 +1108,7 @@ public class MainForm : Form
             if (File.Exists(last))
             {
                 string t = File.ReadAllText(last);
-                if (t.Trim().Length > 0) { rtb.Text = t; committedLen = rtb.TextLength; statusLabel.Text = Ui.Restored; }
+                if (t.Trim().Length > 0) { fullText = t; RenderView(""); statusLabel.Text = Ui.Restored; }
             }
         }
         catch { }
@@ -1125,20 +1126,6 @@ public class MainForm : Form
         if (autostart) { tabs.SelectedTab = tabDict; Shown += delegate { StartDict(); }; }
     }
 
-    // RichTextBox без мерцания: WS_EX_COMPOSITED задаётся при создании окна контрола
-    class RtbNoFlicker : RichTextBox
-    {
-        protected override CreateParams CreateParams
-        {
-            get
-            {
-                CreateParams cp = base.CreateParams;
-                cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED
-                return cp;
-            }
-        }
-    }
-
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
     static void SetRedraw(Control c, bool on)
     {
@@ -1153,25 +1140,30 @@ public class MainForm : Form
         btnToggle.Click += delegate { if (engine != null && engine.Running) StopDict(); else StartDict(); };
         Label lbl = new Label(); lbl.Text = Ui.LblLang; lbl.SetBounds(S(140), S(14), S(44), S(20));
         cbLang = new ComboBox(); cbLang.DropDownStyle = ComboBoxStyle.DropDownList;
-        cbLang.SetBounds(S(184), S(10), S(280), S(24)); cbLang.SelectedIndexChanged += LangChanged;
+        cbLang.SetBounds(S(184), S(10), S(260), S(24)); cbLang.SelectedIndexChanged += LangChanged;
         Font iconFont = new Font("Segoe MDL2 Assets", 13f);
         btnSave = new Button(); btnSave.Text = Ui.IconSave; btnSave.Font = iconFont;
-        btnSave.SetBounds(S(476), S(8), S(44), S(28));
+        btnSave.SetBounds(S(456), S(8), S(44), S(28));
         btnSave.Click += delegate { SaveText(); };
         btnCopy = new Button(); btnCopy.Text = Ui.IconCopy; btnCopy.Font = iconFont;
-        btnCopy.SetBounds(S(524), S(8), S(44), S(28));
-        btnCopy.Click += delegate { CopyText(rtb.Text); };
-        btnClear = new Button(); btnClear.Text = Ui.BtnClear; btnClear.SetBounds(S(576), S(8), S(90), S(28));
+        btnCopy.SetBounds(S(504), S(8), S(44), S(28));
+        btnCopy.Click += delegate { CopyText(chkShow.Enabled && !chkShow.Checked ? StripTimes(fullText) : fullText); };
+        btnClear = new Button(); btnClear.Text = Ui.BtnClear; btnClear.SetBounds(S(556), S(8), S(90), S(28));
+        bool timesOn = Reg.Get("TimesDict", "0") == "1";
+        chkShow = new CheckBox(); chkShow.Text = "таймкоды";
+        chkShow.SetBounds(S(652), S(14), S(120), S(20));
+        chkShow.Checked = timesOn; chkShow.Enabled = timesOn;
+        chkShow.CheckedChanged += delegate { RenderView(""); };
         btnClear.Click += delegate
         {
             if (rtb.TextLength > 0 && MessageBox.Show(Ui.ClearConfirm, "DictNote", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            rtb.Clear(); committedLen = 0;
+            fullText = ""; RenderView("");
         };
-        top.Controls.AddRange(new Control[] { btnToggle, lbl, cbLang, btnSave, btnCopy, btnClear });
+        top.Controls.AddRange(new Control[] { btnToggle, lbl, cbLang, btnSave, btnCopy, btnClear, chkShow });
         tips.SetToolTip(btnSave, Ui.TipSave);
         tips.SetToolTip(btnCopy, Ui.TipCopy);
 
-        rtb = new RtbNoFlicker();
+        rtb = new RichTextBox();
         rtb.Dock = DockStyle.Fill;
         rtb.HideSelection = false;
         rtb.Font = new Font("Segoe UI", 12f);
@@ -1207,7 +1199,7 @@ public class MainForm : Form
         btnCopyFile = new Button(); btnCopyFile.Text = Ui.IconCopy; btnCopyFile.Font = iconFont2;
         btnCopyFile.SetBounds(S(528), S(42), S(44), S(28));
         btnCopyFile.Click += delegate { CopyText(rtbFile.Text); };
-        rtbFile = new RtbNoFlicker(); rtbFile.Dock = DockStyle.Fill; rtbFile.Font = new Font("Segoe UI", 12f);
+        rtbFile = new RichTextBox(); rtbFile.Dock = DockStyle.Fill; rtbFile.Font = new Font("Segoe UI", 12f);
         rtbFile.HideSelection = false;
         rtbFile.TextChanged += delegate { btnSaveFile.Enabled = btnCopyFile.Enabled = rtbFile.TextLength > 0; };
         p.Controls.AddRange(new Control[] { l1, txtFile, btnBrowse, l2, cbLang2, btnRun, btnSaveFile, btnCopyFile });
@@ -1605,7 +1597,6 @@ public class MainForm : Form
         if (err != null && err.StartsWith("pack-missing:"))
         {
             string file = err.Substring("pack-missing:".Length);
-            committedLen = rtb.TextLength;
             btnToggle.Text = Ui.BtnStart; btnToggle.BackColor = Color.FromArgb(220, 245, 220);
             levelBar.Visible = false;
             DownloadPack(file, delegate { StartDict(); });
@@ -1614,7 +1605,6 @@ public class MainForm : Form
         btnToggle.Text = Ui.BtnStart; btnToggle.BackColor = Color.FromArgb(220, 245, 220);
         levelBar.Visible = false;
         statusLabel.Text = err == null ? Ui.Ready : string.Format(Ui.StoppedFmt, err);
-        committedLen = rtb.TextLength;
     }
 
     void DownloadPack(string file, MethodInvoker after)
@@ -1700,16 +1690,20 @@ public class MainForm : Form
     void StopDict() { if (engine != null) engine.Stop(); }
 
     string lastPartial = "";
-    void ShowPartial(string p)
+    // перерисовать окно: канонический текст (с таймкодами или без — по галочке) + серый partial
+    void RenderView(string partial)
     {
-        if (p == lastPartial) return;
-        lastPartial = p;
         try
         {
+            string baseText = chkShow != null && chkShow.Checked ? fullText : StripTimes(fullText);
             SetRedraw(rtb, false);
-            rtb.Select(committedLen, rtb.TextLength - committedLen);
-            rtb.SelectedText = p;
-            rtb.SelectionColor = Color.Gray;
+            rtb.Text = baseText;
+            if (partial.Length > 0)
+            {
+                rtb.Select(rtb.TextLength, 0);
+                rtb.SelectionColor = Color.Gray;
+                rtb.SelectedText = partial;
+            }
             rtb.Select(rtb.TextLength, 0);
             rtb.SelectionColor = rtb.ForeColor;
             rtb.ScrollToCaret();
@@ -1719,32 +1713,35 @@ public class MainForm : Form
         catch { SetRedraw(rtb, true); }
     }
 
-    void AppendCommit(string t)
+    static string StripTimes(string t)
     {
         try
         {
-            rtb.Select(committedLen, rtb.TextLength - committedLen);
-            rtb.SelectedText = "";
-            rtb.Select(rtb.TextLength, 0);
-            string pre = "", rest = t;
-            if (t.StartsWith("("))
-            {
-                int k = t.IndexOf(") ");
-                if (k > 0) { pre = t.Substring(0, k + 2); rest = t.Substring(k + 2); }
-            }
-            if (pre.Length > 0) { rtb.SelectionColor = Color.Gray; rtb.SelectedText = pre; }
-            rtb.SelectionColor = Color.Black;
-            rtb.SelectedText = rest + (pre.Length > 0 ? "\n" : " ");
-            committedLen = rtb.TextLength;
-            lastPartial = "";
+            return System.Text.RegularExpressions.Regex.Replace(
+                t, "(\\n|^)\\(\\d{1,2}:\\d{2}(:\\d{2})?\\) ?", "$1");
         }
-        catch { }
+        catch { return t; }
+    }
+
+    void ShowPartial(string p)
+    {
+        if (p == lastPartial) return;
+        lastPartial = p;
+        RenderView(p);
+    }
+
+    void AppendCommit(string t)
+    {
+        fullText += t + (t.StartsWith("(") ? "\n" : " ");
+        lastPartial = "";
+        RenderView("");
     }
 
     void ReplaceAll(string t)
     {
-        try { rtb.Text = t; committedLen = rtb.TextLength; rtb.Select(rtb.TextLength, 0); lastPartial = ""; }
-        catch { }
+        fullText = t;
+        lastPartial = "";
+        RenderView("");
     }
 
     void SaveText()
@@ -1754,7 +1751,7 @@ public class MainForm : Form
         d.OverwritePrompt = true;
         d.FileName = "Диктовка " + DateTime.Now.ToString("yyyy-MM-dd HH-mm") + ".txt";
         if (d.ShowDialog(this) == DialogResult.OK)
-            File.WriteAllText(d.FileName, rtb.Text, new UTF8Encoding(true));
+            File.WriteAllText(d.FileName, (fullText.Length > 0 ? fullText : rtb.Text).TrimEnd() + "\r\n", new UTF8Encoding(true));
     }
 
     void ApplyAutosave()
@@ -1768,7 +1765,7 @@ public class MainForm : Form
 
     void TryAutosave()
     {
-        try { File.WriteAllText(Path.Combine(logDir, "last.txt"), rtb.Text, new UTF8Encoding(false)); }
+        try { File.WriteAllText(Path.Combine(logDir, "last.txt"), fullText.Length > 0 ? fullText : rtb.Text, new UTF8Encoding(false)); }
         catch { }
     }
 

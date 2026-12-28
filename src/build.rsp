@@ -1,6 +1,7 @@
 /nologo
 /target:winexe
 /win32manifest:app.manifest
+/win32icon:dictnote.ico
 /out:DictNote.exe
 /r:System.dll
 /r:System.Core.dll

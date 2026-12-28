@@ -768,7 +768,7 @@ public class DictEngine
             }
             else if (type == "replace")
             {
-                string t = Words(d, "words");
+                string t = Times ? ParaWithTimes(d, "words") : Words(d, "words");
                 if (OnReplace != null) OnReplace(t);
             }
             else if (type == "partial")
@@ -1054,6 +1054,7 @@ public class MainForm : Form
         this.logDir = logDir;
         AutoScaleMode = AutoScaleMode.None;
         Text = Title;
+        try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         StartPosition = FormStartPosition.WindowsDefaultLocation;
         ClientSize = new Size(S(820), S(560));
         Font = new Font("Segoe UI", 9.5f);

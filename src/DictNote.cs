@@ -1706,8 +1706,9 @@ public class MainForm : Form
             }
             rtb.Select(rtb.TextLength, 0);
             rtb.SelectionColor = rtb.ForeColor;
-            rtb.ScrollToCaret();
             SetRedraw(rtb, true);
+            // прокрутка ПОСЛЕ включения перерисовки — при WM_SETREDRAW off она теряется
+            rtb.ScrollToCaret();
             rtb.Invalidate();
         }
         catch { SetRedraw(rtb, true); }

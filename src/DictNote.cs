@@ -808,9 +808,13 @@ public class DictEngine
     public static volatile bool FileCancel;
     public static string TranscribeFile(float[] audio, string lang, Action<int> progress)
     {
-        return TranscribeFile(audio, lang, progress, true);
+        return TranscribeFile(audio, lang, progress, true, null);
     }
     public static string TranscribeFile(float[] audio, string lang, Action<int> progress, bool withTime)
+    {
+        return TranscribeFile(audio, lang, progress, withTime, null);
+    }
+    public static string TranscribeFile(float[] audio, string lang, Action<int> progress, bool withTime, Action<string> live)
     {
         FileCancel = false;
         List<Packs.PackInfo> packs = Packs.Load();
@@ -843,11 +847,11 @@ public class DictEngine
             float[] f = new float[len];
             Array.Copy(audio, off, f, 0, len);
             string json = Native.PtrToUtf8(Native.tinyasr_session_push(session, f, (UIntPtr)len));
-            Collect(json, res, withTime);
+            Collect(json, res, withTime, live);
             if (progress != null) progress((int)(off * 100L / audio.Length));
         }
         string fin = Native.PtrToUtf8(Native.tinyasr_session_finish(session));
-        Collect(fin, res, withTime);
+        Collect(fin, res, withTime, live);
         Native.tinyasr_session_free(session);
         return res.ToString().Trim();
     }
@@ -910,13 +914,14 @@ public class DictEngine
 
     static void Collect(string json, StringBuilder res)
     {
-        Collect(json, res, false);
+        Collect(json, res, false, null);
     }
-    static void Collect(string json, StringBuilder res, bool withTime)
+    static void Collect(string json, StringBuilder res, bool withTime, Action<string> live)
     {
         if (json == null) return;
         object o; try { o = MiniJson.Parse(json); } catch { return; }
         List<object> arr = o as List<object>; if (arr == null) return;
+        bool changed = false;
         foreach (object ev in arr)
         {
             Dictionary<string, object> d = ev as Dictionary<string, object>; if (d == null) continue;
@@ -930,14 +935,17 @@ public class DictEngine
                     if (res.Length > 0) res.Append(withTime ? "\n" : " ");
                     if (withTime) { double st = FirstStart(d, "words"); if (st >= 0) res.Append("(" + FmtT(st) + ") "); }
                     res.Append(t);
+                    changed = true;
                 }
             }
             else if (type == "replace")
             {
                 res.Length = 0;
                 res.Append(withTime ? ParaWithTimes(d, "words") : Words(d, "words"));
+                changed = true;
             }
         }
+        if (changed && live != null) live(res.ToString());
     }
 }
 
@@ -1028,7 +1036,7 @@ public class MainForm : Form
     public const string Title = Ui.Title;
     TabControl tabs;
     TabPage tabDict, tabFile, tabHelp;
-    RichTextBox rtb, rtbFile, rtbHelp;
+    RichTextBox rtb, rtbFile, rtbHelp, rtbLive;
     Button btnToggle, btnSave, btnClear, btnBrowse, btnRun, btnSaveFile, btnCopy, btnCopyFile;
     ToolTip tips = new ToolTip();
     string lastLang = "auto";
@@ -1108,7 +1116,7 @@ public class MainForm : Form
             if (File.Exists(last))
             {
                 string t = File.ReadAllText(last);
-                if (t.Trim().Length > 0) { fullText = t; RenderView(""); statusLabel.Text = Ui.Restored; }
+                if (t.Trim().Length > 0) { fullText = t; ReRenderBig(); statusLabel.Text = Ui.Restored; }
             }
         }
         catch { }
@@ -1153,11 +1161,11 @@ public class MainForm : Form
         chkShow = new CheckBox(); chkShow.Text = "таймкоды";
         chkShow.SetBounds(S(652), S(14), S(120), S(20));
         chkShow.Checked = timesOn; chkShow.Enabled = timesOn;
-        chkShow.CheckedChanged += delegate { RenderView(""); };
+        chkShow.CheckedChanged += delegate { ReRenderBig(); };
         btnClear.Click += delegate
         {
             if (rtb.TextLength > 0 && MessageBox.Show(Ui.ClearConfirm, "DictNote", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            fullText = ""; RenderView("");
+            fullText = ""; rtb.Clear(); rtbLive.Text = "";
         };
         top.Controls.AddRange(new Control[] { btnToggle, lbl, cbLang, btnSave, btnCopy, btnClear, chkShow });
         tips.SetToolTip(btnSave, Ui.TipSave);
@@ -1170,7 +1178,18 @@ public class MainForm : Form
         rtb.TextChanged += delegate { btnSave.Enabled = btnCopy.Enabled = rtb.TextLength > 0; };
         btnSave.Enabled = false; btnCopy.Enabled = false;
 
+        // маленькое «живое» окно: только текущая незавершённая строка — большое не перерисовывается на каждый partial
+        rtbLive = new RichTextBox();
+        rtbLive.Dock = DockStyle.Bottom;
+        rtbLive.Height = S(64);
+        rtbLive.ReadOnly = true;
+        rtbLive.BorderStyle = BorderStyle.FixedSingle;
+        rtbLive.Font = new Font("Segoe UI", 12f);
+        rtbLive.HideSelection = false;
+        rtbLive.BackColor = Color.White;
+
         tabDict.Controls.Add(rtb);
+        tabDict.Controls.Add(rtbLive);
         tabDict.Controls.Add(top);
         rtb.BringToFront();
     }
@@ -1508,7 +1527,19 @@ public class MainForm : Form
                 for (int i = 0; i < au.Length; i++) au[i] = BitConverter.ToInt16(pcm, i * 2) / 32768f;
                 if (au.Length < 1600) throw new Exception("в файле нет звука");
                 string text = DictEngine.TranscribeFile(au, lang, delegate(int pct)
-                { SafeUi(delegate { fileBar.Value = pct; progLabel.Text = string.Format(Ui.TranscribingFmt, pct); }); });
+                { SafeUi(delegate { fileBar.Value = pct; progLabel.Text = string.Format(Ui.TranscribingFmt, pct); }); },
+                true, delegate(string full)
+                {
+                    SafeUi(delegate
+                    {
+                        SetRedraw(rtbFile, false);
+                        rtbFile.Text = full;
+                        ColorTimes(rtbFile);
+                        SetRedraw(rtbFile, true);
+                        rtbFile.Select(rtbFile.TextLength, 0);
+                        rtbFile.ScrollToCaret();
+                    });
+                });
                 SafeUi(delegate
                 {
                     rtbFile.Text = text;
@@ -1604,6 +1635,7 @@ public class MainForm : Form
         }
         btnToggle.Text = Ui.BtnStart; btnToggle.BackColor = Color.FromArgb(220, 245, 220);
         levelBar.Visible = false;
+        rtbLive.Text = "";
         statusLabel.Text = err == null ? Ui.Ready : string.Format(Ui.StoppedFmt, err);
     }
 
@@ -1690,26 +1722,30 @@ public class MainForm : Form
     void StopDict() { if (engine != null) engine.Stop(); }
 
     string lastPartial = "";
-    // перерисовать окно: канонический текст (с таймкодами или без — по галочке) + серый partial
-    void RenderView(string partial)
+    // большое окно: дописываемая строка (фильтр по галочке «таймкоды») — без полной перерисовки
+    void AppendBig(string s)
     {
         try
         {
-            string baseText = chkShow != null && chkShow.Checked ? fullText : StripTimes(fullText);
             SetRedraw(rtb, false);
-            rtb.Text = baseText;
-            if (partial.Length > 0)
-            {
-                rtb.Select(rtb.TextLength, 0);
-                rtb.SelectionColor = Color.Gray;
-                rtb.SelectedText = partial;
-            }
             rtb.Select(rtb.TextLength, 0);
-            rtb.SelectionColor = rtb.ForeColor;
+            rtb.SelectionColor = Color.Black;
+            rtb.SelectedText = s;
             SetRedraw(rtb, true);
-            // прокрутка ПОСЛЕ включения перерисовки — при WM_SETREDRAW off она теряется
             rtb.ScrollToCaret();
-            rtb.Invalidate();
+        }
+        catch { SetRedraw(rtb, true); }
+    }
+
+    void ReRenderBig()
+    {
+        try
+        {
+            SetRedraw(rtb, false);
+            rtb.Text = chkShow != null && chkShow.Checked ? fullText : StripTimes(fullText);
+            SetRedraw(rtb, true);
+            rtb.Select(rtb.TextLength, 0);
+            rtb.ScrollToCaret();
         }
         catch { SetRedraw(rtb, true); }
     }
@@ -1728,21 +1764,32 @@ public class MainForm : Form
     {
         if (p == lastPartial) return;
         lastPartial = p;
-        RenderView(p);
+        try
+        {
+            SetRedraw(rtbLive, false);
+            rtbLive.Text = p;
+            rtbLive.Select(0, 0);
+            rtbLive.SelectionColor = Color.Gray;
+            SetRedraw(rtbLive, true);
+        }
+        catch { SetRedraw(rtbLive, true); }
     }
 
     void AppendCommit(string t)
     {
-        fullText += t + (t.StartsWith("(") ? "\n" : " ");
+        string line = t + (t.StartsWith("(") ? "\n" : " ");
+        fullText += line;
+        AppendBig(chkShow != null && chkShow.Checked ? line : StripTimes(line));
         lastPartial = "";
-        RenderView("");
+        rtbLive.Text = "";
     }
 
     void ReplaceAll(string t)
     {
         fullText = t;
         lastPartial = "";
-        RenderView("");
+        rtbLive.Text = "";
+        ReRenderBig();
     }
 
     void SaveText()
@@ -1972,6 +2019,9 @@ class SettingsForm : Form
 class AboutForm : Form
 {
     int S(int v) { return (int)(v * Dpi.Scale + 0.5f); }
+    int y = 14;
+    const int W = 580;
+
     public AboutForm()
     {
         Text = "О программе";
@@ -1979,38 +2029,58 @@ class AboutForm : Form
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false; MinimizeBox = false;
         Font = new Font("Segoe UI", 9.5f);
-        ClientSize = new Size(S(460), S(300));
-        int y = 16;
-        Add("DictNote " + Ui.Version + " — офлайн-диктовка и расшифровка речи", y, true, null); y += 30;
-        Add("Автор идеи: Константин Сергеев (xor.world)", y, false, null); y += 22;
-        Add("Исполнитель: Hermes Agent (Nous Research)", y, false, null); y += 22;
-        Add("Движок распознавания: tinyasr © dkaraush / Telegram Messenger (GPL-3.0+)", y, false, null); y += 26;
-        Add("tinyasr: https://github.com/dkaraush/tinyasr", y, false, "https://github.com/dkaraush/tinyasr"); y += 22;
-        Add("Модели: https://huggingface.co/TelegramMessenger/TinyASR", y, false, "https://huggingface.co/TelegramMessenger/TinyASR"); y += 26;
-        Add("Исходники DictNote: https://github.com/Xordata/dictnote", y, false, "https://github.com/Xordata/dictnote"); y += 22;
-        Add("Релизы: https://github.com/Xordata/dictnote/releases", y, false, "https://github.com/Xordata/dictnote/releases"); y += 30;
-        Label lic = new Label();
-        lic.Text = "Программа распространяется под GNU GPL v3.";
-        lic.ForeColor = Color.Gray;
-        lic.SetBounds(S(16), S(y), S(430), S(20));
-        Controls.Add(lic);
-        Button ok = new Button(); ok.Text = Ui.Ok; ok.SetBounds(S(364), S(260), S(80), S(28));
+
+        Add("DictNote " + Ui.Version + " — офлайн-диктовка и расшифровка речи", true);
+        Add("Автор идеи: Константин Сергеев (xor.world)");
+        Add("Исполнитель: Hermes Agent (Nous Research)");
+        Gap(10);
+        Add("Движок распознавания: tinyasr — модель Zapformer (INT4, ~60 млн параметров).");
+        Add("Языковой пакет весит 30–40 МБ; в комплекте русский с английским и");
+        Add("украинским плюс служебные модели (~45 МБ), ещё ~75 языков докачиваются");
+        Add("по одному при выборе. Определение языка — tinylid (~4 МБ).");
+        Add("Движок и модели: © dkaraush / Telegram Messenger, лицензия GNU GPL v3+.");
+        Gap(10);
+        AddLink("Исходники программы: ", "https://github.com/Xordata/dictnote");
+        AddLink("Релизы (скачивание): ", "https://github.com/Xordata/dictnote/releases");
+        AddLink("Движок tinyasr: ", "https://github.com/dkaraush/tinyasr");
+        AddLink("Модели: ", "https://huggingface.co/TelegramMessenger/TinyASR");
+        Gap(10);
+        Add("Программа распространяется под GNU GPL v3.");
+
+        ClientSize = new Size(S(W), S(y + 46));
+        Button ok = new Button(); ok.Text = Ui.Ok;
+        ok.SetBounds(S(W - 96), S(y + 6), S(80), S(28));
         ok.DialogResult = DialogResult.OK; Controls.Add(ok);
         AcceptButton = ok;
     }
-    void Add(string text, int y, bool bold, string link)
+
+    void Gap(int g) { y += g; }
+
+    void Add(string text, bool bold)
+    {
+        Label l = new Label();
+        l.AutoSize = true;
+        l.Text = text;
+        if (bold) l.Font = new Font("Segoe UI", 11.5f, FontStyle.Bold);
+        l.SetBounds(S(16), S(y), S(W - 32), S(22));
+        Controls.Add(l);
+        y += bold ? 28 : 20;
+    }
+    void Add(string text) { Add(text, false); }
+
+    void AddLink(string caption, string url)
     {
         LinkLabel l = new LinkLabel();
-        l.Text = text;
         l.AutoSize = true;
-        l.SetBounds(S(16), S(y), S(430), S(20));
-        if (bold) l.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
-        if (link != null) l.Links.Add(0, text.Length, link);
+        l.Text = caption + url;
+        l.SetBounds(S(16), S(y), S(W - 32), S(22));
+        l.Links.Add(caption.Length, url.Length, url);
         l.LinkClicked += delegate(object s, LinkLabelLinkClickedEventArgs e2)
         {
-            string url = e2.Link.LinkData as string;
-            if (url != null) { try { Process.Start(url); } catch { } }
+            string u = e2.Link.LinkData as string;
+            if (u != null) { try { Process.Start(u); } catch { } }
         };
         Controls.Add(l);
+        y += 20;
     }
 }

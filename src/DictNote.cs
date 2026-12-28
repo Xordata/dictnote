@@ -106,6 +106,11 @@ static class Native
     [DllImport(DLL)] public static extern int tinyasr_set_para_file(IntPtr m, string para_path, byte[] err, UIntPtr err_len);
     [DllImport(DLL)] public static extern void tinyasr_set_threads(IntPtr m, uint threads);
     [DllImport(DLL)] public static extern IntPtr tinyasr_session_new(IntPtr m, string lang, IntPtr clock, uint beam, int low_cpu, byte[] err, UIntPtr err_len);
+    [DllImport(DLL)] public static extern IntPtr tinyasr_file_new(IntPtr m, string lang, uint beam, byte[] err, UIntPtr err_len);
+    [DllImport(DLL)] public static extern void tinyasr_file_push(IntPtr f, float[] pcm, UIntPtr n);
+    [DllImport(DLL)] public static extern void tinyasr_file_finish(IntPtr f);
+    [DllImport(DLL)] public static extern IntPtr tinyasr_file_next(IntPtr f);
+    [DllImport(DLL)] public static extern void tinyasr_file_free(IntPtr f);
     [DllImport(DLL)] public static extern IntPtr tinyasr_session_push(IntPtr s, float[] pcm, UIntPtr n);
     [DllImport(DLL)] public static extern IntPtr tinyasr_session_finish(IntPtr s);
     [DllImport(DLL)] public static extern void tinyasr_session_free(IntPtr s);
@@ -836,24 +841,63 @@ public class DictEngine
         if (!File.Exists(Path.Combine(Paths.ModelsDir, packFile))) throw new Exception("pack-missing:" + packFile);
         IntPtr models = GetModels(packFile);
         byte[] serr = new byte[512];
-        IntPtr session = Native.tinyasr_session_new(models, useLang, IntPtr.Zero, 0, 0, serr, (UIntPtr)serr.Length);
-        if (session == IntPtr.Zero) throw new Exception("сессия: " + Native.Err(serr));
+        // скользящее окно tinyasr_file_* — линейная скорость на длинных записях
+        // (обычный session копит контекст и на длинном файле деградирует квадратично)
+        IntPtr ff = Native.tinyasr_file_new(models, useLang, 0, serr, (UIntPtr)serr.Length);
+        if (ff == IntPtr.Zero) throw new Exception("файл: " + Native.Err(serr));
         StringBuilder res = new StringBuilder();
         int chunk = 16000;
         for (int off = 0; off < audio.Length; off += chunk)
         {
-            if (FileCancel) { Native.tinyasr_session_free(session); throw new Exception("отменено"); }
+            if (FileCancel) { Native.tinyasr_file_free(ff); throw new Exception("отменено"); }
             int len = Math.Min(chunk, audio.Length - off);
             float[] f = new float[len];
             Array.Copy(audio, off, f, 0, len);
-            string json = Native.PtrToUtf8(Native.tinyasr_session_push(session, f, (UIntPtr)len));
-            Collect(json, res, withTime, live);
+            Native.tinyasr_file_push(ff, f, (UIntPtr)len);
+            DrainFilePieces(ff, res, withTime, live);
             if (progress != null) progress((int)(off * 100L / audio.Length));
         }
-        string fin = Native.PtrToUtf8(Native.tinyasr_session_finish(session));
-        Collect(fin, res, withTime, live);
-        Native.tinyasr_session_free(session);
+        if (FileCancel) { Native.tinyasr_file_free(ff); throw new Exception("отменено"); }
+        Native.tinyasr_file_finish(ff);
+        DrainFilePieces(ff, res, withTime, live);
+        Native.tinyasr_file_free(ff);
         return res.ToString().Trim();
+    }
+
+    // tinyasr_file_next выдаёт готовые куски [{"text","start","end"}] (слова/фразы);
+    // собираем в строки: предложение = строка, таймкод в начале строки
+    static void DrainFilePieces(IntPtr ff, StringBuilder res, bool withTime, Action<string> live)
+    {
+        bool got = false;
+        while (true)
+        {
+            string json = Native.PtrToUtf8(Native.tinyasr_file_next(ff));
+            if (json == null || json.Length == 0) break;
+            object o; try { o = MiniJson.Parse(json); } catch { break; }
+            List<object> arr = o as List<object>; if (arr == null) break;
+            foreach (object x in arr)
+            {
+                Dictionary<string, object> d = x as Dictionary<string, object>; if (d == null) continue;
+                object tv; d.TryGetValue("text", out tv);
+                string t = (tv as string ?? "").Trim();
+                if (t.Length == 0) continue;
+                double sd = -1;
+                object st; d.TryGetValue("start", out st);
+                if (st is double) sd = (double)st;
+                else if (st is long) sd = (long)st;
+                foreach (string w in t.Split(new char[] { ' ', '\t', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    bool atStart = res.Length == 0 || res[res.Length - 1] == '\n';
+                    if (atStart) { if (withTime && sd >= 0) res.Append("(" + FmtT(sd) + ") "); }
+                    else res.Append(" ");
+                    res.Append(w);
+                    if (w.EndsWith(".") || w.EndsWith("!") || w.EndsWith("?") || w.EndsWith("…"))
+                    { res.Append("\n"); }
+                }
+                got = true;
+            }
+        }
+        if (got && live != null) live(res.ToString());
     }
 
     static double FirstStart(Dictionary<string, object> d, string key)
@@ -1055,6 +1099,7 @@ public class MainForm : Form
     Dictionary<string, double> werByCode = new Dictionary<string, double>();
     string[] langCodes = new string[] { "auto", "ru" };
     bool fileBusy;
+    int renderedLen; // сколько уже дописано в rtbFile живым выводом
 
     int S(int v) { return (int)(v * Dpi.Scale + 0.5f); }
 
@@ -1503,6 +1548,7 @@ public class MainForm : Form
         fileBusy = true; btnBrowse.Enabled = false;
         btnRun.Text = Ui.BtnStopFile; btnRun.BackColor = Color.FromArgb(250, 225, 225);
         rtbFile.Clear();
+        renderedLen = 0;
         fileBar.Visible = true; fileBar.Value = 0;
         progLabel.Text = Ui.Reading;
         string lang = Lang2Code;
@@ -1517,7 +1563,7 @@ public class MainForm : Form
                     string ff = Ff.Find();
                     if (ff == null) throw new Exception(Ui.FfMissingFor);
                     string tmp = Path.Combine(Path.GetTempPath(), "dictnote-" + Guid.NewGuid().ToString("N") + ".wav");
-                    ProcessStartInfo psi = new ProcessStartInfo(ff, "-hide_banner -v error -y -i \"" + f + "\" -ac 1 -ar 16000 -sample_fmt s16 \"" + tmp + "\"");
+                    ProcessStartInfo psi = new ProcessStartInfo(ff, "-hide_banner -v error -y -vn -i \"" + f + "\" -ac 1 -ar 16000 -sample_fmt s16 \"" + tmp + "\"");
                     psi.UseShellExecute = false; psi.CreateNoWindow = true;
                     Process pr = Process.Start(psi);
                     if (!pr.WaitForExit(600000)) { try { pr.Kill(); } catch { } throw new Exception("ffmpeg завис на декодировании"); }
@@ -1534,11 +1580,22 @@ public class MainForm : Form
                 {
                     SafeUi(delegate
                     {
-                        SetRedraw(rtbFile, false);
-                        rtbFile.Text = full;
-                        ColorTimes(rtbFile);
-                        SetRedraw(rtbFile, true);
-                        rtbFile.Invalidate();
+                        // инкрементально: дописываем только хвост, а не перерисовываем всё
+                        if (full.Length < renderedLen)
+                        {
+                            rtbFile.Text = full;
+                            ColorTimes(rtbFile);
+                            renderedLen = full.Length;
+                        }
+                        else if (full.Length > renderedLen)
+                        {
+                            string tail = full.Substring(renderedLen);
+                            rtbFile.Select(rtbFile.TextLength, 0);
+                            rtbFile.SelectionColor = Color.Black;
+                            rtbFile.SelectedText = tail;
+                            ColorTimes(rtbFile, renderedLen, tail.Length);
+                            renderedLen = full.Length;
+                        }
                         rtbFile.Select(rtbFile.TextLength, 0);
                         rtbFile.ScrollToCaret();
                     });
@@ -1581,16 +1638,23 @@ public class MainForm : Form
 
     void ColorTimes(RichTextBox rtb)
     {
+        ColorTimes(rtb, 0, rtb.TextLength);
+    }
+
+    void ColorTimes(RichTextBox rtb, int start, int len)
+    {
         try
         {
+            string seg = rtb.Text.Substring(start, Math.Min(len, rtb.TextLength - start));
             foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
-                rtb.Text, @"(\s|^)\(\d{1,2}:\d{2}(:\d{2})?\)", System.Text.RegularExpressions.RegexOptions.Multiline))
+                seg, @"(\s|^)\(\d{1,2}:\d{2}(:\d{2})?\)", System.Text.RegularExpressions.RegexOptions.Multiline))
             {
                 int off = m.Groups[1].Value.Length;
-                rtb.Select(m.Index + off, m.Length - off);
+                rtb.Select(start + m.Index + off, m.Length - off);
                 rtb.SelectionColor = Color.Gray;
             }
-            rtb.Select(0, 0);
+            rtb.Select(rtb.TextLength, 0);
+            rtb.SelectionColor = Color.Black; // следующий вставляемый текст — чёрный
         }
         catch { }
     }

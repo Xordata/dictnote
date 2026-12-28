@@ -2031,8 +2031,9 @@ class AboutForm : Form
         Font = new Font("Segoe UI", 9.5f);
 
         Add("DictNote " + Ui.Version + " — офлайн-диктовка и расшифровка речи", true);
-        Add("Автор идеи: Константин Сергеев (xor.world)");
-        Add("Исполнитель: Hermes Agent (Nous Research)");
+        Add("Автор идеи и постановщик задач: Константин Сергеев (xor.world)");
+        Add("Основную часть работы выполнила модель halogen Qwen 3.8");
+        Add("(агент Hermes, Nous Research); автор — идеями, постановкой и тестированием.");
         Gap(10);
         Add("Движок распознавания: tinyasr — модель Zapformer (INT4, ~60 млн параметров).");
         Add("Языковой пакет весит 30–40 МБ; в комплекте русский с английским и");

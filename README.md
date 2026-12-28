@@ -27,4 +27,5 @@ GNU GPL v3 (см. LICENSE). Движок распознавания —
 [tinyasr](https://github.com/dkaraush/tinyasr) © dkaraush / Telegram Messenger
 (GPL-3.0+). Модели — [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR).
 
-Автор идеи: Константин Сергеев. Исполнитель: Hermes Agent (Nous Research).
+Автор идеи и тестирование: Константин Сергеев. Основную часть работы
+выполнила модель halogen Qwen 3.8 (агент Hermes, Nous Research).

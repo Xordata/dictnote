@@ -1113,7 +1113,7 @@ public class MainForm : Form
         try
         {
             string last = Path.Combine(logDir, "last.txt");
-            if (File.Exists(last))
+            if (Reg.Get("Autosave", "1") == "1" && File.Exists(last))
             {
                 string t = File.ReadAllText(last);
                 if (t.Trim().Length > 0) { fullText = t; ReRenderBig(); statusLabel.Text = Ui.Restored; }
@@ -1129,7 +1129,8 @@ public class MainForm : Form
                 { e.Cancel = true; return; }
                 engine.Stop();
             }
-            TryAutosave(); SaveSettings();
+            if (Reg.Get("Autosave", "1") == "1") TryAutosave();
+            SaveSettings();
         };
         if (autostart) { tabs.SelectedTab = tabDict; Shown += delegate { StartDict(); }; }
     }
@@ -1537,6 +1538,7 @@ public class MainForm : Form
                         rtbFile.Text = full;
                         ColorTimes(rtbFile);
                         SetRedraw(rtbFile, true);
+                        rtbFile.Invalidate();
                         rtbFile.Select(rtbFile.TextLength, 0);
                         rtbFile.ScrollToCaret();
                     });
@@ -1728,14 +1730,13 @@ public class MainForm : Form
     {
         try
         {
-            SetRedraw(rtb, false);
+            // одиночная вставка — SETREDRAW не нужен (он и давал «съеденные» куски без Invalidate)
             rtb.Select(rtb.TextLength, 0);
             rtb.SelectionColor = Color.Black;
             rtb.SelectedText = s;
-            SetRedraw(rtb, true);
             rtb.ScrollToCaret();
         }
-        catch { SetRedraw(rtb, true); }
+        catch { }
     }
 
     void ReRenderBig()
@@ -1745,6 +1746,7 @@ public class MainForm : Form
             SetRedraw(rtb, false);
             rtb.Text = chkShow != null && chkShow.Checked ? fullText : StripTimes(fullText);
             SetRedraw(rtb, true);
+            rtb.Invalidate();
             rtb.Select(rtb.TextLength, 0);
             rtb.ScrollToCaret();
         }
@@ -1765,13 +1767,7 @@ public class MainForm : Form
     {
         if (p == lastPartial) return;
         lastPartial = p;
-        try
-        {
-            SetRedraw(rtbLive, false);
-            rtbLive.Text = p;
-            SetRedraw(rtbLive, true);
-        }
-        catch { SetRedraw(rtbLive, true); }
+        try { rtbLive.Text = p; } catch { }
     }
 
     void AppendCommit(string t)
@@ -1820,12 +1816,9 @@ public class MainForm : Form
     {
         using (SettingsForm sf = new SettingsForm())
         {
-            if (sf.ShowDialog(this) == DialogResult.OK)
-            {
-                sf.SaveValues();
-                ApplyAutosave();
-                statusLabel.Text = Ui.SettingsSaved;
-            }
+            sf.ShowDialog(this); // значения уже применены на каждое изменение
+            ApplyAutosave();
+            statusLabel.Text = Ui.SettingsSaved;
         }
     }
 
@@ -1981,6 +1974,10 @@ class SettingsForm : Form
 
         ClientSize = new Size(S(500), S(292));
         Controls.AddRange(new Control[] { chkAuto, ls, cbSec, lm, cbCap, lmic, cbMic, lmir, txtMirror, lmir2, chkTimes, ok, cancel });
+        // применяем сразу при изменении — закрытие крестиком не должно «съедать» настройку
+        EventHandler save = delegate { SaveValues(); };
+        chkAuto.CheckedChanged += save; cbSec.SelectedIndexChanged += save; cbCap.SelectedIndexChanged += save;
+        cbMic.SelectedIndexChanged += save; txtMirror.Leave += save; chkTimes.CheckedChanged += save;
         AcceptButton = ok; CancelButton = cancel;
     }
 

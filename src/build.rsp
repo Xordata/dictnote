@@ -1,0 +1,10 @@
+/nologo
+/target:winexe
+/win32manifest:app.manifest
+/out:DictNote.exe
+/r:System.dll
+/r:System.Core.dll
+/r:System.Windows.Forms.dll
+/r:System.Drawing.dll
+/r:System.IO.Compression.dll
+DictNote.cs

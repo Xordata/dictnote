@@ -1123,18 +1123,26 @@ public class MainForm : Form
             TryAutosave(); SaveSettings();
         };
         if (autostart) { tabs.SelectedTab = tabDict; Shown += delegate { StartDict(); }; }
-        Shown += delegate { NoFlicker(this); NoFlicker(rtb); NoFlicker(rtbFile); };
     }
 
-    const int GWL_EXSTYLE = -20;
-    const int WS_EX_COMPOSITED = 0x02000000;
-    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
-    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
-    // двухслойная отрисовка окна: убирает мерцание RichTextBox при частых обновлениях
-    static void NoFlicker(Control c)
+    // RichTextBox без мерцания: WS_EX_COMPOSITED задаётся при создании окна контрола
+    class RtbNoFlicker : RichTextBox
     {
-        try { SetWindowLong(c.Handle, GWL_EXSTYLE, GetWindowLong(c.Handle, GWL_EXSTYLE) | WS_EX_COMPOSITED); }
-        catch { }
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED
+                return cp;
+            }
+        }
+    }
+
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+    static void SetRedraw(Control c, bool on)
+    {
+        try { SendMessage(c.Handle, 0x000B /*WM_SETREDRAW*/, (IntPtr)(on ? 1 : 0), IntPtr.Zero); } catch { }
     }
 
     void BuildDictTab()
@@ -1163,7 +1171,7 @@ public class MainForm : Form
         tips.SetToolTip(btnSave, Ui.TipSave);
         tips.SetToolTip(btnCopy, Ui.TipCopy);
 
-        rtb = new RichTextBox();
+        rtb = new RtbNoFlicker();
         rtb.Dock = DockStyle.Fill;
         rtb.HideSelection = false;
         rtb.Font = new Font("Segoe UI", 12f);
@@ -1199,7 +1207,7 @@ public class MainForm : Form
         btnCopyFile = new Button(); btnCopyFile.Text = Ui.IconCopy; btnCopyFile.Font = iconFont2;
         btnCopyFile.SetBounds(S(528), S(42), S(44), S(28));
         btnCopyFile.Click += delegate { CopyText(rtbFile.Text); };
-        rtbFile = new RichTextBox(); rtbFile.Dock = DockStyle.Fill; rtbFile.Font = new Font("Segoe UI", 12f);
+        rtbFile = new RtbNoFlicker(); rtbFile.Dock = DockStyle.Fill; rtbFile.Font = new Font("Segoe UI", 12f);
         rtbFile.HideSelection = false;
         rtbFile.TextChanged += delegate { btnSaveFile.Enabled = btnCopyFile.Enabled = rtbFile.TextLength > 0; };
         p.Controls.AddRange(new Control[] { l1, txtFile, btnBrowse, l2, cbLang2, btnRun, btnSaveFile, btnCopyFile });
@@ -1691,18 +1699,24 @@ public class MainForm : Form
 
     void StopDict() { if (engine != null) engine.Stop(); }
 
+    string lastPartial = "";
     void ShowPartial(string p)
     {
+        if (p == lastPartial) return;
+        lastPartial = p;
         try
         {
+            SetRedraw(rtb, false);
             rtb.Select(committedLen, rtb.TextLength - committedLen);
             rtb.SelectedText = p;
             rtb.SelectionColor = Color.Gray;
             rtb.Select(rtb.TextLength, 0);
             rtb.SelectionColor = rtb.ForeColor;
             rtb.ScrollToCaret();
+            SetRedraw(rtb, true);
+            rtb.Invalidate();
         }
-        catch { }
+        catch { SetRedraw(rtb, true); }
     }
 
     void AppendCommit(string t)
@@ -1722,13 +1736,14 @@ public class MainForm : Form
             rtb.SelectionColor = Color.Black;
             rtb.SelectedText = rest + (pre.Length > 0 ? "\n" : " ");
             committedLen = rtb.TextLength;
+            lastPartial = "";
         }
         catch { }
     }
 
     void ReplaceAll(string t)
     {
-        try { rtb.Text = t; committedLen = rtb.TextLength; rtb.Select(rtb.TextLength, 0); }
+        try { rtb.Text = t; committedLen = rtb.TextLength; rtb.Select(rtb.TextLength, 0); lastPartial = ""; }
         catch { }
     }
 

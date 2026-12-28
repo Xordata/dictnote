@@ -927,7 +927,7 @@ public class DictEngine
                 string t = Words(d, "words");
                 if (t.Length > 0)
                 {
-                    if (res.Length > 0) res.Append(' ');
+                    if (res.Length > 0) res.Append(withTime ? "\n" : " ");
                     if (withTime) { double st = FirstStart(d, "words"); if (st >= 0) res.Append("(" + FmtT(st) + ") "); }
                     res.Append(t);
                 }
@@ -1720,7 +1720,7 @@ public class MainForm : Form
             }
             if (pre.Length > 0) { rtb.SelectionColor = Color.Gray; rtb.SelectedText = pre; }
             rtb.SelectionColor = Color.Black;
-            rtb.SelectedText = rest + " ";
+            rtb.SelectedText = rest + (pre.Length > 0 ? "\n" : " ");
             committedLen = rtb.TextLength;
         }
         catch { }

@@ -1187,6 +1187,7 @@ public class MainForm : Form
         rtbLive.Font = new Font("Segoe UI", 12f);
         rtbLive.HideSelection = false;
         rtbLive.BackColor = Color.White;
+        rtbLive.ForeColor = Color.Gray; // весь «живой» текст серый — без игры с SelectionColor
 
         tabDict.Controls.Add(rtb);
         tabDict.Controls.Add(rtbLive);
@@ -1768,8 +1769,6 @@ public class MainForm : Form
         {
             SetRedraw(rtbLive, false);
             rtbLive.Text = p;
-            rtbLive.Select(0, 0);
-            rtbLive.SelectionColor = Color.Gray;
             SetRedraw(rtbLive, true);
         }
         catch { SetRedraw(rtbLive, true); }

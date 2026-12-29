@@ -1021,6 +1021,7 @@ static class Ui
     public const string Canceling = "отменяю...";
     public const string Cancelled = "отменено";
     public const string CapTimes = "Таймкоды при диктовке";
+    public const string CapAutoLang = "Автоопределение языка (при диктовке)";
     public const string DictatingFmt = "диктуем ({0})";
     public const string StoppedFmt = "остановлено: {0}";
     public const string DownloadingFmt = "нет модели — скачиваю {0} ...";
@@ -1443,6 +1444,7 @@ public class MainForm : Form
             }
         }
         lastLang = code;
+        if (cb == cbLang) Reg.Set("AutoLang", code == "auto" ? "1" : "0");
         saveTimer.Start();
     }
 
@@ -1882,6 +1884,14 @@ public class MainForm : Form
         {
             sf.ShowDialog(this); // значения уже применены на каждое изменение
             ApplyAutosave();
+            // галочка «автоопределение» синхронизируется с выпадающим списком
+            if (Reg.Get("AutoLang", "0") == "1" && Array.IndexOf(langCodes, "auto") >= 0 && LangCode != "auto")
+            {
+                langBusy = true;
+                cbLang.SelectedIndex = Array.IndexOf(langCodes, "auto");
+                lastLang = "auto";
+                langBusy = false;
+            }
             statusLabel.Text = Ui.SettingsSaved;
         }
     }
@@ -2033,19 +2043,25 @@ class SettingsForm : Form
         chkTimes.SetBounds(S(16), S(206), S(300), S(24));
         chkTimes.Checked = Reg.Get("TimesDict", "0") == "1";
 
-        Button ok = new Button(); ok.Text = Ui.Ok; ok.SetBounds(S(320), S(248), S(80), S(28)); ok.DialogResult = DialogResult.OK;
-        Button cancel = new Button(); cancel.Text = Ui.Cancel; cancel.SetBounds(S(408), S(248), S(80), S(28)); cancel.DialogResult = DialogResult.Cancel;
+        chkAutoLang = new CheckBox(); chkAutoLang.Text = Ui.CapAutoLang;
+        chkAutoLang.SetBounds(S(16), S(234), S(400), S(24));
+        chkAutoLang.Checked = Reg.Get("AutoLang", "0") == "1";
 
-        ClientSize = new Size(S(500), S(292));
-        Controls.AddRange(new Control[] { chkAuto, ls, cbSec, lm, cbCap, lmic, cbMic, lmir, txtMirror, lmir2, chkTimes, ok, cancel });
+        Button ok = new Button(); ok.Text = Ui.Ok; ok.SetBounds(S(320), S(276), S(80), S(28)); ok.DialogResult = DialogResult.OK;
+        Button cancel = new Button(); cancel.Text = Ui.Cancel; cancel.SetBounds(S(408), S(276), S(80), S(28)); cancel.DialogResult = DialogResult.Cancel;
+
+        ClientSize = new Size(S(500), S(320));
+        Controls.AddRange(new Control[] { chkAuto, ls, cbSec, lm, cbCap, lmic, cbMic, lmir, txtMirror, lmir2, chkTimes, chkAutoLang, ok, cancel });
         // применяем сразу при изменении — закрытие крестиком не должно «съедать» настройку
         EventHandler save = delegate { SaveValues(); };
         chkAuto.CheckedChanged += save; cbSec.SelectedIndexChanged += save; cbCap.SelectedIndexChanged += save;
         cbMic.SelectedIndexChanged += save; txtMirror.Leave += save; chkTimes.CheckedChanged += save;
+        chkAutoLang.CheckedChanged += save;
         AcceptButton = ok; CancelButton = cancel;
     }
 
     CheckBox chkTimes;
+    CheckBox chkAutoLang;
 
     void FillMics()
     {
@@ -2073,6 +2089,7 @@ class SettingsForm : Form
         Reg.Set("Mic", cbMic.SelectedIndex <= 0 ? "" : cbMic.Text);
         Reg.Set("Mirror", txtMirror.Text.Trim());
         Reg.Set("TimesDict", chkTimes.Checked ? "1" : "0");
+        Reg.Set("AutoLang", chkAutoLang.Checked ? "1" : "0");
     }
 }
 

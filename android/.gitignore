@@ -1,0 +1,11 @@
+# Модели докачиваются приложением — в git не нужны ( кромя packs.json)
+assets/models/*
+!assets/models/packs.json
+# Артефакты сборки
+build/
+jni/target/
+*.apk
+*.idsig
+# Секреты подписи — никогда не коммитить
+keystore.pass
+*.keystore

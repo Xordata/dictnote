@@ -1,0 +1,285 @@
+package world.xor.dictnote;
+
+import android.app.Activity;
+import android.content.SharedPreferences;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.List;
+
+// Полноэкранное окно настроек: не закрывается тапом «мимо», показывает прогресс
+// скачивания моделей. Все изменения применяются сразу (в prefs).
+public class SettingsActivity extends Activity {
+    SharedPreferences sp;
+    ModelManager mm;
+    final Handler ui = new Handler(Looper.getMainLooper());
+
+    Spinner langSpinner, srcSpinner;
+    CheckBox autoChk;
+    LinearLayout modelsBox;
+    android.app.AlertDialog dlDialog;
+    ProgressBar dlBar;
+    TextView dlText;
+    boolean showAllPacks; // список моделей: по умолчанию только скачанные
+    boolean loading = true; // пока строим UI, листенеры не пишут prefs
+    volatile boolean downloading;
+
+    static final String[] SRC_NAMES = {
+            "распознавание речи (VOICE_RECOGNITION)", "обычный микрофон (MIC)",
+            "камера (CAMCORDER)", "без обработки (UNPROCESSED)" };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setTitle("Настройки");
+        sp = getSharedPreferences("prefs", 0);
+        mm = new ModelManager(this);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(16);
+        box.setPadding(pad, pad, pad, pad);
+
+        // ---- язык диктовки ----
+        box.addView(section("Язык диктовки"));
+        langSpinner = new Spinner(this);
+        box.addView(langSpinner);
+        autoChk = new CheckBox(this);
+        autoChk.setText("Автоопределение (язык скачается сам при распознавании)");
+        box.addView(autoChk);
+        TextView langHint = small("«Авто» определяет язык по первым секундам речи. Конкретный язык из списка — диктовка сразу на нём, без определения.");
+        box.addView(langHint);
+
+        // ---- источник звука ----
+        box.addView(section("Источник звука"));
+        srcSpinner = new Spinner(this);
+        srcSpinner.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, SRC_NAMES));
+        srcSpinner.setSelection(Math.max(0, Math.min(3, sp.getInt("audiosrc", 0))));
+        srcSpinner.setOnItemSelectedListener(sel(i -> sp.edit().putInt("audiosrc", i).apply()));
+        box.addView(srcSpinner);
+
+        // ---- текст ----
+        box.addView(section("Текст"));
+        CheckBox timesChk = new CheckBox(this);
+        timesChk.setText("Таймкоды к абзацам (м:сс)");
+        timesChk.setChecked(sp.getBoolean("times", false));
+        timesChk.setOnCheckedChangeListener((v, on) -> { if (!loading) sp.edit().putBoolean("times", on).apply(); });
+        box.addView(timesChk);
+        CheckBox tsNlChk = new CheckBox(this);
+        tsNlChk.setText("Таймкод с новой строки");
+        tsNlChk.setChecked(sp.getBoolean("tsNewline", false));
+        tsNlChk.setOnCheckedChangeListener((v, on) -> { if (!loading) sp.edit().putBoolean("tsNewline", on).apply(); });
+        box.addView(tsNlChk);
+
+        // ---- экран ----
+        box.addView(section("Экран"));
+        CheckBox keepChk = new CheckBox(this);
+        keepChk.setText("Не давать экрану гаснуть (пока открыт DictNote)");
+        keepChk.setChecked(sp.getBoolean("keepAwake", false));
+        keepChk.setOnCheckedChangeListener((v, on) -> { if (!loading) sp.edit().putBoolean("keepAwake", on).apply(); });
+        box.addView(keepChk);
+
+        // ---- модели ----
+        box.addView(section("Модели языков (~30–40 МБ на пакет, дальше офлайн)"));
+        modelsBox = new LinearLayout(this);
+        modelsBox.setOrientation(LinearLayout.VERTICAL);
+        box.addView(modelsBox);
+
+        // ---- зеркало ----
+        box.addView(section("Зеркало моделей"));
+        EditText mirror = new EditText(this);
+        mirror.setInputType(android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        mirror.setText(sp.getString("mirror", ""));
+        mirror.setHint("URL (пусто = HuggingFace)");
+        mirror.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            public void afterTextChanged(Editable s) {
+                if (!loading) sp.edit().putString("mirror", s.toString().trim()).apply();
+            }
+        });
+        box.addView(mirror);
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        setContentView(sv);
+
+        buildLangSpinner();
+        buildModelList();
+        loading = false;
+    }
+
+    void buildLangSpinner() {
+        List<LangItem> items = new ArrayList<>();
+        items.add(new LangItem("auto", "🌐 авто"));
+        java.util.LinkedHashMap<String, Boolean> seen = new java.util.LinkedHashMap<>();
+        for (ModelManager.Pack p : mm.packs()) {
+            boolean ready = mm.file(p.file).exists();
+            for (String code : p.langs) {
+                Boolean had = seen.get(code);
+                seen.put(code, (had != null && had) || ready);
+            }
+        }
+        for (String code : seen.keySet())
+            items.add(new LangItem(code, langName(code) + (seen.get(code) ? "" : " ⬇")));
+        ArrayAdapter<LangItem> ad = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, items);
+        langSpinner.setAdapter(ad);
+        String cur = sp.getString("lang", "auto");
+        for (int i = 0; i < items.size(); i++)
+            if (items.get(i).code.equals(cur)) { langSpinner.setSelection(i); break; }
+        autoChk.setChecked("auto".equals(cur));
+        langSpinner.setOnItemSelectedListener(sel(i -> {
+            String code = ((LangItem) langSpinner.getItemAtPosition(i)).code;
+            sp.edit().putString("lang", code).apply();
+            autoChk.setChecked("auto".equals(code));
+        }));
+        autoChk.setOnCheckedChangeListener((v, on) -> {
+            if (loading || !on) return; // снятие галочки ничего не меняет — язык берут из спиннера
+            ArrayAdapter<LangItem> a = (ArrayAdapter<LangItem>) langSpinner.getAdapter();
+            for (int i = 0; i < a.getCount(); i++) {
+                if (a.getItem(i).code.equals("auto")) {
+                    langSpinner.setSelection(i);
+                    sp.edit().putString("lang", "auto").apply();
+                    break;
+                }
+            }
+        });
+    }
+
+    void buildModelList() {
+        modelsBox.removeAllViews();
+        int hidden = 0;
+        for (ModelManager.Pack p : mm.packs()) {
+            boolean have = mm.file(p.file).exists();
+            if (!have && !showAllPacks) { hidden++; continue; }
+            StringBuilder names = new StringBuilder();
+            for (int j = 0; j < p.langs.size(); j++) {
+                if (j > 0) names.append(", ");
+                names.append(langName(p.langs.get(j)));
+            }
+            TextView row = new TextView(this);
+            row.setText((have ? "✓ " : "⬇ ") + names + "\n" + p.file);
+            row.setTextSize(15);
+            int pv = dp(8);
+            row.setPadding(0, pv, 0, pv);
+            row.setTextColor(have ? 0xff2e7d32 : 0xff333333);
+            if (!have) {
+                final String file = p.file;
+                row.setOnClickListener(v -> startDownload(file));
+            }
+            modelsBox.addView(row);
+        }
+        android.widget.Button toggle = new android.widget.Button(this);
+        toggle.setAllCaps(false);
+        if (showAllPacks) {
+            toggle.setText("Скрыть нескачанные");
+            toggle.setOnClickListener(v -> { showAllPacks = false; buildModelList(); });
+        } else {
+            toggle.setText("⬇ Скачать другие языки (" + hidden + " пакетов)…");
+            toggle.setOnClickListener(v -> { showAllPacks = true; buildModelList(); });
+        }
+        modelsBox.addView(toggle);
+    }
+
+    // модалка с прогрессом: не закрывается тапом мимо и кнопкой «назад»
+    void startDownload(String file) {
+        if (downloading) { Toast.makeText(this, "Уже качается", Toast.LENGTH_SHORT).show(); return; }
+        downloading = true;
+        dlText = new TextView(this);
+        dlText.setText("Скачиваю " + file + "… 0%");
+        dlBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        dlBar.setMax(100);
+        LinearLayout v = new LinearLayout(this);
+        v.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        v.setPadding(pad, pad / 2, pad, 0);
+        v.addView(dlText);
+        v.addView(dlBar);
+        dlDialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("Скачивание модели")
+                .setView(v)
+                .setCancelable(false)
+                .create();
+        dlDialog.show();
+        mm.download(file, new ModelManager.Progress() {
+            public void onProgress(final int pct) {
+                ui.post(() -> {
+                    dlBar.setProgress(pct);
+                    dlText.setText("Скачиваю " + file + "… " + pct + "%");
+                });
+            }
+            public void onDone(final String err) {
+                downloading = false;
+                ui.post(() -> {
+                    if (dlDialog != null && dlDialog.isShowing()) dlDialog.dismiss();
+                    if (err != null) Toast.makeText(SettingsActivity.this, "Ошибка: " + err, Toast.LENGTH_LONG).show();
+                    buildModelList();
+                });
+            }
+        });
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (dlDialog != null && dlDialog.isShowing()) dlDialog.dismiss();
+    }
+
+    // ------- мелочи UI -------
+    interface OnSel { void on(int i); }
+
+    static AdapterViewListener sel(OnSel f) { return new AdapterViewListener(f); }
+
+    static class AdapterViewListener implements android.widget.AdapterView.OnItemSelectedListener {
+        final OnSel f;
+        AdapterViewListener(OnSel f) { this.f = f; }
+        public void onItemSelected(android.widget.AdapterView<?> p, View v, int i, long id) { f.on(i); }
+        public void onNothingSelected(android.widget.AdapterView<?> p) { }
+    }
+
+    TextView section(String t) {
+        TextView v = new TextView(this);
+        v.setText(t);
+        v.setTextSize(13);
+        v.setTextColor(0xff666666);
+        v.setPadding(0, dp(14), 0, dp(4));
+        return v;
+    }
+
+    TextView small(String t) {
+        TextView v = new TextView(this);
+        v.setText(t);
+        v.setTextSize(12);
+        v.setTextColor(0xff888888);
+        return v;
+    }
+
+    int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+    static String langName(String code) {
+        return LangNames.name(code);
+    }
+
+    static class LangItem {
+        final String code, name;
+        LangItem(String code, String name) { this.code = code; this.name = name; }
+        public String toString() { return name; }
+    }
+}

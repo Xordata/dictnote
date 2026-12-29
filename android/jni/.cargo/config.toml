@@ -1,0 +1,13 @@
+# Linker config for Android cross-builds (NDK r29 clang wrappers).
+# Override ANDROID_NDK_HOME if the NDK lives elsewhere.
+[target.aarch64-linux-android]
+linker = "U:/AISess/tools/android/ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android21-clang.cmd"
+ar = "U:/AISess/tools/android/ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-ar.exe"
+
+[target.armv7-linux-androideabi]
+linker = "U:/AISess/tools/android/ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin/armv7a-linux-androideabi21-clang.cmd"
+ar = "U:/AISess/tools/android/ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-ar.exe"
+
+[target.x86_64-linux-android]
+linker = "U:/AISess/tools/android/ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin/x86_64-linux-android21-clang.cmd"
+ar = "U:/AISess/tools/android/ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-ar.exe"

@@ -220,7 +220,7 @@ public final class FileTrans {
         float[] put(short[] pcm) {
             int frames = pcm.length / ch;
             if (frames == 0) return new float[0];
-            double step = 16000.0 / srcRate;
+            double step = srcRate / 16000.0; // исходных фреймов на один выходной сэмпл
             float[] out = new float[(int) (frames / step) + 2];
             int n = 0;
             while (pos < frames) {

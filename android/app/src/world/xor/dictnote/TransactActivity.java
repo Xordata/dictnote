@@ -29,13 +29,14 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-// «Переговоры»: два окна, у каждого свой язык, две кнопки перевода (⬇ и ⬆).
-// Диктовка идёт в верхнее окно; при старте записи оба окна очищаются.
-// Пары языков — только из загруженных переводных пакетов.
+// «Переговоры»: два окна, у каждого свой язык и свой микрофон (🎙 у спиннера).
+// Коммиты с микрофона попадают в своё окно и сразу переводятся в противоположное.
+// Кнопки ⬇/⬆ переводят окно целиком (для напечатанного текста). Пары — только загруженные.
 public class TransactActivity extends Activity {
     Spinner spTop, spBottom;
     EditText top, bottom;
-    Button recBtn, downBtn, upBtn;
+    Button micTop, micBottom, downBtn, upBtn;
+    String recTarget; // null | "top" | "bottom" — какой микрофон сейчас пишет
     TextView status;
     final Handler ui = new Handler(Looper.getMainLooper());
     DictService svc;
@@ -71,10 +72,7 @@ public class TransactActivity extends Activity {
 
     @Override
     protected void onStop() {
-        if (svc != null) {
-            svc.commitSink = null;
-            if (svc.isRecording()) svc.stopDictation();
-        }
+        stopRec();
         if (bound) { unbindService(conn); bound = false; }
         super.onStop();
     }
@@ -98,9 +96,15 @@ public class TransactActivity extends Activity {
         langs = new ArrayList<>(seen);
         ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, displayLangs());
 
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
         spTop = new Spinner(this);
         spTop.setAdapter(ad);
-        root.addView(spTop);
+        topRow.addView(spTop, weight(1f));
+        micTop = new Button(this); micTop.setText("🎙"); micTop.setTextSize(20);
+        micTop.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleRec("top"); } });
+        topRow.addView(micTop, weight(0.5f));
+        root.addView(topRow);
         top = mkEdit();
         root.addView(top, new LinearLayout.LayoutParams(-1, 0, 1));
 
@@ -108,21 +112,24 @@ public class TransactActivity extends Activity {
         mid.setOrientation(LinearLayout.HORIZONTAL);
         downBtn = new Button(this); downBtn.setText("⬇"); downBtn.setTextSize(20);
         upBtn = new Button(this); upBtn.setText("⬆"); upBtn.setTextSize(20);
-        recBtn = new Button(this); recBtn.setText("🎙"); recBtn.setTextSize(20);
         Button helpBtn = new Button(this); helpBtn.setText("📖"); helpBtn.setTextSize(20);
         downBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { doTranslate(true); } });
         upBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { doTranslate(false); } });
-        recBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleRec(); } });
         helpBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showHelp(); } });
         mid.addView(downBtn, weight(1f));
-        mid.addView(recBtn, weight(1.2f));
         mid.addView(upBtn, weight(1f));
         mid.addView(helpBtn, weight(0.6f));
         root.addView(mid);
 
+        LinearLayout botRow = new LinearLayout(this);
+        botRow.setOrientation(LinearLayout.HORIZONTAL);
         spBottom = new Spinner(this);
         spBottom.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, displayLangs()));
-        root.addView(spBottom);
+        botRow.addView(spBottom, weight(1f));
+        micBottom = new Button(this); micBottom.setText("🎙"); micBottom.setTextSize(20);
+        micBottom.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleRec("bottom"); } });
+        botRow.addView(micBottom, weight(0.5f));
+        root.addView(botRow);
         bottom = mkEdit();
         root.addView(bottom, new LinearLayout.LayoutParams(-1, 0, 1));
 
@@ -164,9 +171,23 @@ public class TransactActivity extends Activity {
         return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, w);
     }
 
-    void toggleRec() {
+    void updateMics() {
+        micTop.setText("top".equals(recTarget) ? "⏹" : "🎙");
+        micBottom.setText("bottom".equals(recTarget) ? "⏹" : "🎙");
+    }
+
+    void stopRec() {
+        recTarget = null;
+        if (svc != null) {
+            svc.commitSink = null;
+            if (svc.isRecording()) svc.stopDictation();
+        }
+        updateMics();
+    }
+
+    void toggleRec(final String tgt) {
         if (svc == null) return;
-        if (svc.isRecording()) { svc.stopDictation(); recBtn.setText("🎙"); return; }
+        if (tgt.equals(recTarget)) { stopRec(); return; }
         if (!svc.isEngineReady()) { Toast.makeText(this, "Модель ещё грузится", Toast.LENGTH_SHORT).show(); return; }
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -174,21 +195,50 @@ public class TransactActivity extends Activity {
             return;
         }
         if (langs.isEmpty()) { Toast.makeText(this, "Скачайте пару перевода в Настройках", Toast.LENGTH_SHORT).show(); return; }
+        final String lt = langOf(spTop), lb = langOf(spBottom);
+        final String pair = findPair(lt, lb);
+        if (pair == null) { Toast.makeText(this, "Нет загруженной пары " + LangNames.name(lt) + " ↔ " + LangNames.name(lb), Toast.LENGTH_LONG).show(); return; }
+        if (svc.isRecording()) svc.stopDictation(); // переключение микрофона
         top.setText("");
         bottom.setText("");
-        final String lt = langOf(spTop);
+        final String src = "top".equals(tgt) ? lt : lb;
+        final EditText into = "top".equals(tgt) ? top : bottom;
+        final EditText other = "top".equals(tgt) ? bottom : top;
         svc.commitSink = new java.util.function.Consumer<String>() {
             public void accept(String s) {
                 ui.post(new Runnable() { public void run() {
-                    String cur = top.getText().toString();
-                    if (!cur.isEmpty() && !cur.endsWith(" ")) top.append(" ");
-                    top.append(s);
+                    String cur = into.getText().toString();
+                    if (!cur.isEmpty() && !cur.endsWith(" ")) into.append(" ");
+                    into.append(s);
+                    autoTranslate(pair, src, s, other);
                 } });
             }
         };
-        svc.startDictation(lt);
-        recBtn.setText("⏹");
-        status.setText("Говорите (" + LangNames.name(lt) + ")…");
+        svc.startDictation(src);
+        recTarget = tgt;
+        updateMics();
+        status.setText("Говорите (" + LangNames.name(src) + ")…");
+    }
+
+    // автоперевод одной реплики в окно «получателя»
+    void autoTranslate(final String pair, final String src, final String body, final EditText into) {
+        final long t0 = System.currentTimeMillis();
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    final String tr = TranslManager.translate(pair, src, body);
+                    final long el = System.currentTimeMillis() - t0;
+                    ui.post(new Runnable() { public void run() {
+                        String cur = into.getText().toString();
+                        if (!cur.isEmpty() && !cur.endsWith("\n")) into.append("\n");
+                        into.append(tr);
+                        status.setText(el > 8000 ? "⚠ Готово медленно — телефон не успевает за речью, говорите короче" : "Готов");
+                    } });
+                } catch (final Exception e) {
+                    ui.post(new Runnable() { public void run() { status.setText("Ошибка: " + e.getMessage()); } });
+                }
+            }
+        }, "auto-transl").start();
     }
 
     void doTranslate(final boolean downward) {
@@ -219,15 +269,15 @@ public class TransactActivity extends Activity {
     }
 
     static final String HELP =
-        "«Переговоры» — разговор на двух языках: говорите по очереди, текст переводится.\n\n" +
-        "1. Верхнее окно — ваша речь, нижнее — реплика собеседника.\n" +
-        "2. Языки выбираются в спиннерах над каждым окном (только загруженные пары).\n" +
-        "3. 🎙 — начать/закончить запись. При старте оба окна очищаются; каждая фраза после паузы появляется в верхнем окне.\n" +
-        "4. ⬇ — перевести верхнее окно в нижнее. ⬆ — нижнее в верхнее.\n" +
-        "5. Реплику собеседника можно напечатать или вставить в нижнее окно и нажать ⬆.\n" +
+        "«Переговоры» — разговор на двух языках. У каждого окна свой язык и свой микрофон.\n\n" +
+        "1. Верхнее окно — один собеседник, нижнее — другой.\n" +
+        "2. Языки выбираются в спиннерах (только загруженные пары).\n" +
+        "3. 🎙 у спиннера — начать/закончить запись для своего окна. При старте оба окна очищаются.\n" +
+        "4. Каждая сказанная фраза появляется в своём окне и сразу переводится в окно собеседника.\n" +
+        "5. Реплику можно напечатать или вставить в окно и перевести целиком: ⬇ — из верхнего в нижнее, ⬆ — наоборот.\n" +
         "6. Нет нужной пары? Настройки → «⬇ Загрузить языки перевода…» — пара качается целиком, ~300 МБ.\n" +
-        "7. На главном экране есть «⚡ Переводить сразу»: при обычной диктовке каждая строка переводится сама и помечается «↳».\n\n" +
-        "Совет: держите телефон между собеседниками и говорите по очереди. Если телефон не успевает переводить за речью — говорите короче или выключите живой перевод.";
+        "7. На главном экране «⚡ Переводить сразу» — живой перевод обычной диктовки (строки «↳»).\n\n" +
+        "Совет: если телефон не успевает переводить — говорите короче. О запаздывании приложение предупреждает.";
 
     int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
 

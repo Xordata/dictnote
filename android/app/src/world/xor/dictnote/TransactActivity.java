@@ -73,6 +73,7 @@ public class TransactActivity extends Activity {
     @Override
     protected void onStop() {
         stopRec();
+        if (svc != null) svc.commitSink = null; // уходим с экрана — sink больше не нужен
         if (bound) { unbindService(conn); bound = false; }
         super.onStop();
     }
@@ -179,7 +180,8 @@ public class TransactActivity extends Activity {
     void stopRec() {
         recTarget = null;
         if (svc != null) {
-            svc.commitSink = null;
+            // commitSink НЕ обнуляем: последний коммит движка приходит асинхронно
+            // после stop() и должен попасть в окно, а не в заметку сервиса
             if (svc.isRecording()) svc.stopDictation();
         }
         updateMics();

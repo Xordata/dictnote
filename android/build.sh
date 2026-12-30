@@ -8,7 +8,7 @@ PLAT=$A/platforms/android-35/android.jar
 P=U:/AISess/tinyasr/dictnote-android
 PY="C:/Users/OldDev/AppData/Local/Programs/Python/Python312/python.exe"
 VER=1.7
-VC=10
+VC=11
 export PATH="$HOME/.cargo/bin:$PATH"
 
 echo "== 1. rust (aarch64-linux-android)"

@@ -70,6 +70,7 @@ public class DictService extends Service implements Dictation.Callback, FileTran
         instance = this;
         mm = new ModelManager(this);
         TranslManager.init(this);
+        tts = new TtsHelper(this);
         makeChannel();
         restoreNote();
         initEngine();
@@ -86,6 +87,7 @@ public class DictService extends Service implements Dictation.Callback, FileTran
 
     @Override
     public void onDestroy() {
+        if (tts != null) tts.shutdown();
         if (dict != null) dict.stop();
         saveNote();
         if (models != 0) { Native.nativeFreeModels(models); models = 0; }
@@ -218,6 +220,8 @@ public class DictService extends Service implements Dictation.Callback, FileTran
     // «двусторонняя» активити перехватывает коммиты себе (не в заметку)
     public volatile java.util.function.Consumer<String> commitSink;
     volatile long lastLagWarnMs; // предупреждение «телефон не успевает» — не чаще раза в 30 с
+    TtsHelper tts;               // озвучка перевода в живом режиме
+    volatile boolean ttsWarned;  // «нет голоса» — один раз за сессию
 
     // живой перевод: каждый коммит сразу в очередь переводчика, результат — «↳ ...»
     void maybeLiveTranslate(final String t) {
@@ -235,6 +239,15 @@ public class DictService extends Service implements Dictation.Callback, FileTran
                     main.post(new Runnable() {
                         public void run() {
                             appendToText("\n↳ " + tr); saveNote(); pushDisplay();
+                            // озвучка на язык-получатель (вторая половина пары относительно src)
+                            if (tts != null && tts.enabled()) {
+                                String[] ps = pair.split("-");
+                                String dst = src.equals(ps[0]) ? ps[1] : ps[0];
+                                if (!tts.speak(tr, dst) && !ttsWarned) {
+                                    ttsWarned = true;
+                                    Toast.makeText(DictService.this, "Нет голоса TTS для языка перевода — добавьте его в настройках телефона (Синтез речи)", Toast.LENGTH_LONG).show();
+                                }
+                            }
                             // очередь живого перевода отстала больше чем на 8 с — предупредить (не чаще раза в 30 с)
                             long now = System.currentTimeMillis();
                             if (lag > 8000 && now - lastLagWarnMs > 30000) {

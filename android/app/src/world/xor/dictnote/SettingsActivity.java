@@ -108,6 +108,11 @@ public class SettingsActivity extends Activity {
         liveChk.setChecked(sp.getBoolean("liveTransl", false));
         liveChk.setOnCheckedChangeListener((v, on) -> { if (!loading) sp.edit().putBoolean("liveTransl", on).apply(); });
         box.addView(liveChk);
+        final CheckBox ttsChk = new CheckBox(this);
+        ttsChk.setText("🔊 Озвучивать перевод голосом телефона");
+        ttsChk.setChecked(sp.getBoolean("ttsSpeak", true));
+        ttsChk.setOnCheckedChangeListener((v, on) -> { if (!loading) sp.edit().putBoolean("ttsSpeak", on).apply(); });
+        box.addView(ttsChk);
         pairSpinner = new Spinner(this);
         box.addView(pairSpinner);
         android.widget.Button dlPairsBtn = new android.widget.Button(this);

@@ -37,6 +37,8 @@ public class TransactActivity extends Activity {
     EditText top, bottom;
     Button micTop, micBottom, downBtn, upBtn;
     String recTarget; // null | "top" | "bottom" — какой микрофон сейчас пишет
+    TtsHelper tts;
+    boolean ttsWarned; // «нет голоса» показываем один раз за экран
     TextView status;
     final Handler ui = new Handler(Looper.getMainLooper());
     DictService svc;
@@ -49,6 +51,7 @@ public class TransactActivity extends Activity {
         super.onCreate(savedInstanceState);
         setTitle("Переговоры");
         TranslManager.init(this);
+        tts = new TtsHelper(this);
         tm = new TranslManager(this);
         setContentView(buildUi());
         findViewById(android.R.id.content).setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
@@ -172,6 +175,20 @@ public class TransactActivity extends Activity {
         return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, w);
     }
 
+    @Override
+    protected void onDestroy() {
+        if (tts != null) tts.shutdown();
+        super.onDestroy();
+    }
+
+    void speakTr(String text, String langCode) {
+        if (tts == null || !tts.enabled()) return;
+        if (!tts.speak(text, langCode) && !ttsWarned) {
+            ttsWarned = true;
+            Toast.makeText(this, "Нет голоса TTS для этого языка — добавьте его в настройках телефона (Синтез речи)", Toast.LENGTH_LONG).show();
+        }
+    }
+
     void updateMics() {
         micTop.setText("top".equals(recTarget) ? "⏹" : "🎙");
         micBottom.setText("bottom".equals(recTarget) ? "⏹" : "🎙");
@@ -204,6 +221,7 @@ public class TransactActivity extends Activity {
         top.setText("");
         bottom.setText("");
         final String src = "top".equals(tgt) ? lt : lb;
+        final String dst = "top".equals(tgt) ? lb : lt;
         final EditText into = "top".equals(tgt) ? top : bottom;
         final EditText other = "top".equals(tgt) ? bottom : top;
         svc.commitSink = new java.util.function.Consumer<String>() {
@@ -212,7 +230,7 @@ public class TransactActivity extends Activity {
                     String cur = into.getText().toString();
                     if (!cur.isEmpty() && !cur.endsWith(" ")) into.append(" ");
                     into.append(s);
-                    autoTranslate(pair, src, s, other);
+                    autoTranslate(pair, src, dst, s, other);
                 } });
             }
         };
@@ -222,8 +240,8 @@ public class TransactActivity extends Activity {
         status.setText("Говорите (" + LangNames.name(src) + ")…");
     }
 
-    // автоперевод одной реплики в окно «получателя»
-    void autoTranslate(final String pair, final String src, final String body, final EditText into) {
+    // автоперевод одной реплики в окно «получателя» (+ озвучка на его языке)
+    void autoTranslate(final String pair, final String src, final String dst, final String body, final EditText into) {
         final long t0 = System.currentTimeMillis();
         new Thread(new Runnable() {
             public void run() {
@@ -234,6 +252,7 @@ public class TransactActivity extends Activity {
                         String cur = into.getText().toString();
                         if (!cur.isEmpty() && !cur.endsWith("\n")) into.append("\n");
                         into.append(tr);
+                        speakTr(tr, dst);
                         status.setText(el > 8000 ? "⚠ Готово медленно — телефон не успевает за речью, говорите короче" : "Готов");
                     } });
                 } catch (final Exception e) {
@@ -261,6 +280,7 @@ public class TransactActivity extends Activity {
                     final long el = System.currentTimeMillis() - t0;
                     ui.post(new Runnable() { public void run() {
                         to.setText(tr);
+                        speakTr(tr, downward ? lb : lt);
                         status.setText(el > 8000 ? "⚠ Готово медленно — телефон не успевает за речью, говорите короче" : "Готов");
                     } });
                 } catch (final Exception e) {
@@ -278,7 +298,8 @@ public class TransactActivity extends Activity {
         "4. Каждая сказанная фраза появляется в своём окне и сразу переводится в окно собеседника.\n" +
         "5. Реплику можно напечатать или вставить в окно и перевести целиком: ⬇ — из верхнего в нижнее, ⬆ — наоборот.\n" +
         "6. Нет нужной пары? Настройки → «⬇ Загрузить языки перевода…» — пара качается целиком, ~300 МБ.\n" +
-        "7. На главном экране «⚡ Переводить сразу» — живой перевод обычной диктовки (строки «↳»).\n\n" +
+        "7. На главном экране «⚡ Переводить сразу» — живой перевод обычной диктовки (строки «↳»).\n" +
+        "8. 🔊 Перевод озвучивается голосом телефона на языке окна-получателя (отключается в Настройках).\n\n" +
         "Совет: если телефон не успевает переводить — говорите короче. О запаздывании приложение предупреждает.";
 
     int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }

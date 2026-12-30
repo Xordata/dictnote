@@ -39,6 +39,7 @@ public class TransactActivity extends Activity {
     String recTarget; // null | "top" | "bottom" — какой микрофон сейчас пишет
     TtsHelper tts;
     boolean ttsWarned; // «нет голоса» показываем один раз за экран
+    boolean noteHeader; // шапка «Переговоры начаты» пишется один раз за заход на экран
     TextView status;
     final Handler ui = new Handler(Looper.getMainLooper());
     DictService svc;
@@ -220,6 +221,10 @@ public class TransactActivity extends Activity {
         if (svc.isRecording()) svc.stopDictation(); // переключение микрофона
         top.setText("");
         bottom.setText("");
+        if (!noteHeader) {
+            noteHeader = true;
+            svc.appendNoteHeader("Переговоры начаты " + now());
+        }
         final String src = "top".equals(tgt) ? lt : lb;
         final String dst = "top".equals(tgt) ? lb : lt;
         final EditText into = "top".equals(tgt) ? top : bottom;
@@ -230,6 +235,7 @@ public class TransactActivity extends Activity {
                     String cur = into.getText().toString();
                     if (!cur.isEmpty() && !cur.endsWith(" ")) into.append(" ");
                     into.append(s);
+                    svc.appendNoteText("(" + src + " " + now() + ") " + s + "\n");
                     autoTranslate(pair, src, dst, s, other);
                 } });
             }
@@ -299,10 +305,15 @@ public class TransactActivity extends Activity {
         "5. Реплику можно напечатать или вставить в окно и перевести целиком: ⬇ — из верхнего в нижнее, ⬆ — наоборот.\n" +
         "6. Нет нужной пары? Настройки → «⬇ Загрузить языки перевода…» — пара качается целиком, ~300 МБ.\n" +
         "7. На главном экране «⚡ Переводить сразу» — живой перевод обычной диктовки (строки «↳»).\n" +
-        "8. 🔊 Перевод озвучивается голосом телефона на языке окна-получателя (отключается в Настройках).\n\n" +
+        "8. 🔊 Перевод озвучивается голосом телефона на языке окна-получателя (отключается в Настройках).\n" +
+        "9. Диалог сохраняется в основную заметку: один заголовок «Переговоры начаты …» и реплики вида «(ru 30.12.2026 14:32) текст».\n\n" +
         "Совет: если телефон не успевает переводить — говорите короче. О запаздывании приложение предупреждает.";
 
     int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+    static String now() {
+        return new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault()).format(new java.util.Date());
+    }
 
     void showHelp() {
         TextView tv = new TextView(this);

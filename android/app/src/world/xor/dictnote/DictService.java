@@ -188,16 +188,18 @@ public class DictService extends Service implements Dictation.Callback, FileTran
 
     public void startDictation(String lang) {
         if (recording || !engineReady) return;
-        // шапка сессии: таймкоды новой диктовки считаются с нуля — отделяем заголовком
-        // (в режиме «диалога» текст идёт в sink, шапка в заметку не пишется)
-        if (commitSink == null && text.length() > 0) {
-            if (text.charAt(text.length() - 1) != '\n') text.append("\n");
-            text.append("\n\n"); // две пустые строки перед сообщением
+        // шапка сессии: таймкоды новой диктовки считаются с нуля — отделяем заголовком.
+        // в режиме «диалога» (commitSink) шапку пишет TransactActivity — один раз на сессию
+        if (commitSink == null) {
+            if (text.length() > 0) {
+                if (text.charAt(text.length() - 1) != '\n') text.append("\n");
+                text.append("\n\n"); // две пустые строки перед сообщением
+            }
+            text.append("Диктовка начата ")
+                    .append(new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault())
+                            .format(new java.util.Date()))
+                    .append("\n");
         }
-        text.append("Диктовка начата ")
-                .append(new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault())
-                        .format(new java.util.Date()))
-                .append("\n");
         sessionStart = text.length();
         partial = "";
         recording = true;
@@ -268,6 +270,21 @@ public class DictService extends Service implements Dictation.Callback, FileTran
     public void appendNoteText(final String s) {
         main.post(new Runnable() {
             public void run() { appendToText(s); saveNote(); pushDisplay(); }
+        });
+    }
+
+    // заголовок сессии в заметку (для «Переговоров») — с абзацным отступом, как у диктовок
+    public void appendNoteHeader(final String title) {
+        main.post(new Runnable() {
+            public void run() {
+                if (text.length() > 0) {
+                    if (text.charAt(text.length() - 1) != '\n') text.append("\n");
+                    text.append("\n\n");
+                }
+                text.append(title).append("\n");
+                saveNote();
+                pushDisplay();
+            }
         });
     }
 

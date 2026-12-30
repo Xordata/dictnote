@@ -51,6 +51,7 @@ public class MainActivity extends Activity {
     ScrollView sv;
     Button recBtn, fileBtn, saveBtn, shareBtn, clearBtn, dialogBtn, translBtn, liveBtn;
     android.graphics.drawable.Drawable liveBtnBg; // родной фон ⚡ — без него кнопка «вылезает» из ряда
+    android.content.res.ColorStateList liveBtnFg; // родной цвет текста ⚡ (возвращать при выключении)
     TextView status;
     ProgressBar level;
     final Handler ui = new Handler(Looper.getMainLooper());
@@ -194,7 +195,7 @@ public class MainActivity extends Activity {
         // панель определённого языка: «Русский — 81%» (при авто-определении) или выбранный язык
         langLabel = new TextView(this);
         langLabel.setTextSize(14);
-        langLabel.setTextColor(Color.rgb(0, 100, 0));
+        langLabel.setTextColor(Theme.accent(this));
         langLabel.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
         langLabel.setText("Русский");
         top.addView(langLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -209,7 +210,7 @@ public class MainActivity extends Activity {
         text = new EditText(this);
         text.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         text.setGravity(Gravity.TOP | Gravity.START);
-        text.setBackgroundColor(Color.WHITE);
+        text.setBackgroundColor(Theme.noteBg(this));
         text.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             public void onTextChanged(CharSequence s, int a, int b, int c) { }
@@ -255,6 +256,7 @@ public class MainActivity extends Activity {
         translBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { translateAll(); } });
         liveBtn = iconBtn("⚡", "Переводить сразу", "Живой перевод каждой фразы диктовки (строки «↳»)");
         liveBtnBg = liveBtn.getBackground();
+        liveBtnFg = liveBtn.getTextColors();
         liveBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleLive(); } });
         row2.addView(dialogBtn, weight(1f));
         row2.addView(translBtn, weight(1f));
@@ -576,6 +578,8 @@ public class MainActivity extends Activity {
         } else {
             liveBtn.setBackground(liveBtnBg);
         }
+        // на зелёной плашке в тёмной теме белый текст читается плохо — красим в чёрный
+        if (on) liveBtn.setTextColor(Color.BLACK); else liveBtn.setTextColor(liveBtnFg);
     }
 
     // ---------------- разрешения ----------------

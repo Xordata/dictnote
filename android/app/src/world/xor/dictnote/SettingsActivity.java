@@ -213,7 +213,7 @@ public class SettingsActivity extends Activity {
                             row.setPadding(0, pv, dp(16), pv);
                             boolean have = tm.pairComplete(p.name);
                             row.setText((have ? "✓ " : "⬇ ") + p.label + "  (" + (p.size / 1048576) + " МБ)");
-                            row.setTextColor(have ? 0xff2e7d32 : 0xff333333);
+                            row.setTextColor(have ? Theme.rowHave(SettingsActivity.this) : Theme.rowPlain(SettingsActivity.this));
                             if (!have) row.setOnClickListener(x -> startPairDownload(p.name, holder[0], list));
                             list.addView(row);
                         }
@@ -272,7 +272,7 @@ public class SettingsActivity extends Activity {
             row.setPadding(0, pv, dp(16), pv);
             boolean have = tm.pairComplete(p.name);
             row.setText((have ? "✓ " : "⬇ ") + p.label + "  (" + (p.size / 1048576) + " МБ)");
-            row.setTextColor(have ? 0xff2e7d32 : 0xff333333);
+            row.setTextColor(have ? Theme.rowHave(SettingsActivity.this) : Theme.rowPlain(SettingsActivity.this));
             list.addView(row);
         }
     }
@@ -331,7 +331,7 @@ public class SettingsActivity extends Activity {
             row.setTextSize(15);
             int pv = dp(8);
             row.setPadding(0, pv, 0, pv);
-            row.setTextColor(have ? 0xff2e7d32 : 0xff333333);
+            row.setTextColor(have ? Theme.rowHave(SettingsActivity.this) : Theme.rowPlain(SettingsActivity.this));
             if (!have) {
                 final String file = p.file;
                 row.setOnClickListener(v -> startDownload(file));
@@ -410,7 +410,7 @@ public class SettingsActivity extends Activity {
         TextView v = new TextView(this);
         v.setText(t);
         v.setTextSize(13);
-        v.setTextColor(0xff666666);
+        v.setTextColor(Theme.hint(this));
         v.setPadding(0, dp(14), 0, dp(4));
         return v;
     }
@@ -419,7 +419,7 @@ public class SettingsActivity extends Activity {
         TextView v = new TextView(this);
         v.setText(t);
         v.setTextSize(12);
-        v.setTextColor(0xff888888);
+        v.setTextColor(Theme.hint2(this));
         return v;
     }
 

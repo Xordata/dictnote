@@ -173,7 +173,7 @@ public class TransactActivity extends Activity {
         EditText e = new EditText(this);
         e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         e.setGravity(Gravity.TOP | Gravity.START);
-        e.setBackgroundColor(Color.WHITE);
+        e.setBackgroundColor(Theme.noteBg(this));
         return e;
     }
 

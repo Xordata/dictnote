@@ -40,6 +40,7 @@
 `android/` — версия для Android 8+ (arm64). Foreground-сервис (диктовка живёт при
 свёрнутом приложении), фоновая докачка моделей, «не будить экран», выбор источника
 звука (микрофон / системный звук на rooted), скачивание моделей с зеркала.
+Тёмная тема — автоматически по системной (Android 10+).
 Переводной движок — candle (чистый Rust, `jni/src/engine.rs` + вендоренные
 marian/spm из candle-examples); модели OPUS в f16, в RAM грузятся f32 (качество).
 Сборка без Gradle: Rust-JNI (`jni/`, `cargo build --release --target aarch64-linux-android`)

@@ -245,8 +245,11 @@ public class SettingsActivity extends Activity {
             public void onProgress(final int pct) {
                 ui.post(() -> {
                     dlBar.setProgress(pct);
-                    dlText.setText("Скачиваю пару " + pair + "… " + pct + "%");
                 });
+            }
+            public void onBytes(final long done, final long total) {
+                ui.post(() -> dlText.setText("Скачиваю пару " + pair + "… "
+                        + (done / 1048576) + " из " + (total / 1048576) + " МБ"));
             }
             public void onDone(final String err) {
                 ui.post(() -> {

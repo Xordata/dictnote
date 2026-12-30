@@ -29,7 +29,11 @@ public final class TranslManager {
         public String label;     // "русский → английский"
     }
 
-    public interface Progress { void onProgress(int pct); void onDone(String err); }
+    public interface Progress {
+        void onProgress(int pct);
+        default void onBytes(long done, long total) { }
+        void onDone(String err);
+    }
 
     // один перевод в один момент: и модель в RAM одна, и candle не плодит потоки пачкой
     private static final ExecutorService SERIAL = Executors.newSingleThreadExecutor();
@@ -128,6 +132,7 @@ public final class TranslManager {
                 try {
                     long total = pairFor(pair).size;
                     if (total <= 0) total = 315000000L * 2;
+                    final long totalF = total;
                     long done = 0;
                     String[] dirs = { pair, reverse(pair) };
                     for (String d : dirs) {
@@ -135,8 +140,15 @@ public final class TranslManager {
                         dst.mkdirs();
                         for (String f : FILES) {
                             File to = new File(dst, f);
+                            final long doneBefore = done;
                             if (!(to.exists() && to.length() > 0))
-                                get(mirror() + "/" + d + "/" + f, to);
+                                get(mirror() + "/" + d + "/" + f, to, new Bytes() {
+                                    public void on(long got, long tot) {
+                                        long all = doneBefore + got;
+                                        cb.onBytes(all, totalF);
+                                        cb.onProgress((int) Math.min(99, all * 100 / totalF));
+                                    }
+                                });
                             done += to.length();
                             cb.onProgress((int) Math.min(99, done * 100 / total));
                         }
@@ -203,7 +215,11 @@ public final class TranslManager {
     public static void init(Context c) { ctxStatic = c.getApplicationContext(); }
 
     // ---- HTTP ----
-    private static void get(String url, File to) throws Exception {
+    interface Bytes { void on(long got, long total); }
+
+    private static void get(String url, File to) throws Exception { get(url, to, null); }
+
+    private static void get(String url, File to, Bytes cb) throws Exception {
         java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
         c.setConnectTimeout(15000);
         c.setReadTimeout(120000);
@@ -211,11 +227,21 @@ public final class TranslManager {
         int rc = c.getResponseCode();
         if (rc != 200) throw new Exception("HTTP " + rc + " " + url);
         InputStream in = c.getInputStream();
+        long tot = c.getContentLength();
         File tmp = new File(to.getParentFile(), to.getName() + ".part");
         FileOutputStream fo = new FileOutputStream(tmp);
         byte[] buf = new byte[64 * 1024];
         int n;
-        while ((n = in.read(buf)) > 0) fo.write(buf, 0, n);
+        long got = 0, lastReport = 0;
+        while ((n = in.read(buf)) > 0) {
+            fo.write(buf, 0, n);
+            got += n;
+            // прогресс рывками по 256 КБ — не спамить в UI на каждом чанке
+            if (cb != null && tot > 0 && (got - lastReport >= 256 * 1024 || got == tot)) {
+                lastReport = got;
+                cb.on(got, tot);
+            }
+        }
         fo.close();
         in.close();
         File old = to;

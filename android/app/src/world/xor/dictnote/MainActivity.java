@@ -227,15 +227,15 @@ public class MainActivity extends Activity {
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        recBtn = iconBtn("🎙", "Диктовка");
+        recBtn = iconBtn("🎙", "Диктовка", "Начать/остановить диктовку");
         recBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleRec(); } });
-        fileBtn = iconBtn("📂", "Расшифровать файл");
+        fileBtn = iconBtn("📂", "Расшифровать файл", "Расшифровать аудиофайл (mp3/m4a/ogg/flac/wav)");
         fileBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { pickFile(); } });
-        saveBtn = iconBtn("💾", "Сохранить в файл");
+        saveBtn = iconBtn("💾", "Сохранить в файл", "Сохранить текст в файл (.txt)");
         saveBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { saveViaPicker(); } });
-        shareBtn = iconBtn("📤", "Поделиться");
+        shareBtn = iconBtn("📤", "Поделиться", "Отправить текст в другое приложение");
         shareBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { share(); } });
-        clearBtn = iconBtn("🗑", "Очистить");
+        clearBtn = iconBtn("🗑", "Очистить", "Очистить заметку");
         clearBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { if (svc != null) svc.clearText(); }
         });
@@ -249,11 +249,11 @@ public class MainActivity extends Activity {
         // второй ряд: перевод
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
-        dialogBtn = iconBtn("💬", "Переговоры на двух языках");
+        dialogBtn = iconBtn("💬", "Переговоры на двух языках", "Экран разговора двух языков с автопереводом");
         dialogBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { startActivity(new Intent(MainActivity.this, TransactActivity.class)); } });
-        translBtn = iconBtn("🌐", "Перевести весь текст");
+        translBtn = iconBtn("🌐", "Перевести весь текст", "Перевести всю заметку на язык пары");
         translBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { translateAll(); } });
-        liveBtn = iconBtn("⚡", "Переводить сразу");
+        liveBtn = iconBtn("⚡", "Переводить сразу", "Живой перевод каждой фразы диктовки (строки «↳»)");
         liveBtnBg = liveBtn.getBackground();
         liveBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleLive(); } });
         row2.addView(dialogBtn, weight(1f));
@@ -267,12 +267,15 @@ public class MainActivity extends Activity {
         return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, w);
     }
 
-    Button iconBtn(String icon, String desc) {
+    Button iconBtn(String icon, String desc) { return iconBtn(icon, desc, desc); }
+
+    Button iconBtn(String icon, String desc, String tip) {
         Button b = new Button(this);
         b.setText(icon);
         b.setTextSize(18);
         b.setAllCaps(false);
         b.setContentDescription(desc);
+        b.setTooltipText(tip); // долгое удержание — подсказка о команде
         return b;
     }
 
@@ -291,6 +294,7 @@ public class MainActivity extends Activity {
     void applyState(boolean recording, String st) {
         recBtn.setText(recording ? "⏹" : "🎙");
         recBtn.setContentDescription(recording ? "Остановить диктовку" : "Начать диктовку");
+        recBtn.setTooltipText(recording ? "Остановить диктовку" : "Начать/остановить диктовку");
         fileBtn.setEnabled(!recording);
         status.setText(st);
         if (!recording) level.setProgress(0);

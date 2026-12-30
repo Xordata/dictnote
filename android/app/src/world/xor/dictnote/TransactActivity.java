@@ -107,6 +107,7 @@ public class TransactActivity extends Activity {
         spTop.setAdapter(ad);
         topRow.addView(spTop, weight(1f));
         micTop = new Button(this); micTop.setText("🎙"); micTop.setTextSize(20);
+        micTop.setTooltipText("Записать речь в верхнее окно (с автопереводом в нижнее)");
         micTop.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleRec("top"); } });
         topRow.addView(micTop, weight(0.5f));
         root.addView(topRow);
@@ -116,8 +117,11 @@ public class TransactActivity extends Activity {
         LinearLayout mid = new LinearLayout(this);
         mid.setOrientation(LinearLayout.HORIZONTAL);
         downBtn = new Button(this); downBtn.setText("⬇"); downBtn.setTextSize(20);
+        downBtn.setTooltipText("Перевести верхнее окно в нижнее");
         upBtn = new Button(this); upBtn.setText("⬆"); upBtn.setTextSize(20);
+        upBtn.setTooltipText("Перевести нижнее окно в верхнее");
         Button helpBtn = new Button(this); helpBtn.setText("📖"); helpBtn.setTextSize(20);
+        helpBtn.setTooltipText("Как пользоваться «Переговорами»");
         downBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { doTranslate(true); } });
         upBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { doTranslate(false); } });
         helpBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showHelp(); } });
@@ -132,6 +136,7 @@ public class TransactActivity extends Activity {
         spBottom.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, displayLangs()));
         botRow.addView(spBottom, weight(1f));
         micBottom = new Button(this); micBottom.setText("🎙"); micBottom.setTextSize(20);
+        micBottom.setTooltipText("Записать речь в нижнее окно (с автопереводом в верхнее)");
         micBottom.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleRec("bottom"); } });
         botRow.addView(micBottom, weight(0.5f));
         root.addView(botRow);

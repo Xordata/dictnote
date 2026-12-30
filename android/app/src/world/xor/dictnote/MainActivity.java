@@ -49,7 +49,8 @@ public class MainActivity extends Activity {
     TextView langLabel;
     EditText text;
     ScrollView sv;
-    Button recBtn, fileBtn, saveBtn, shareBtn, clearBtn;
+    Button recBtn, fileBtn, saveBtn, shareBtn, clearBtn, dialogBtn, translBtn, liveBtn;
+    android.graphics.drawable.Drawable liveBtnBg; // родной фон ⚡ — без него кнопка «вылезает» из ряда
     TextView status;
     ProgressBar level;
     final Handler ui = new Handler(Looper.getMainLooper());
@@ -92,6 +93,7 @@ public class MainActivity extends Activity {
         }
         if (sp.getBoolean("keepAwake", false)) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        updateLiveBtn();
     }
 
     @Override
@@ -243,6 +245,21 @@ public class MainActivity extends Activity {
         row.addView(shareBtn, weight(1f));
         row.addView(clearBtn, weight(1f));
         root.addView(row);
+
+        // второй ряд: перевод
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        dialogBtn = iconBtn("💬", "Переговоры на двух языках");
+        dialogBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { startActivity(new Intent(MainActivity.this, TransactActivity.class)); } });
+        translBtn = iconBtn("🌐", "Перевести весь текст");
+        translBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { translateAll(); } });
+        liveBtn = iconBtn("⚡", "Переводить сразу");
+        liveBtnBg = liveBtn.getBackground();
+        liveBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleLive(); } });
+        row2.addView(dialogBtn, weight(1f));
+        row2.addView(translBtn, weight(1f));
+        row2.addView(liveBtn, weight(1f));
+        root.addView(row2);
         return root;
     }
 
@@ -491,6 +508,70 @@ public class MainActivity extends Activity {
         i.setType("text/plain");
         i.putExtra(Intent.EXTRA_TEXT, text.getText().toString());
         startActivity(Intent.createChooser(i, "Поделиться"));
+    }
+
+    // ---------------- перевод ----------------
+
+    void translateAll() {
+        if (svc == null) return;
+        SharedPreferences sp = getSharedPreferences("prefs", 0);
+        final String pair = sp.getString("translPair", "ru-en");
+        TranslManager tm = new TranslManager(this);
+        if (!tm.pairComplete(pair)) {
+            Toast.makeText(this, "Сначала скачайте пару «" + pair + "» в Настройках", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final String src = "auto".equals(selectedLang()) ? svc.lastLangCode : selectedLang();
+        final String body = svc.getDisplayText();
+        if (body.trim().isEmpty()) return;
+        status.setText("Перевожу…");
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    final String tr = TranslManager.translate(pair, src, body);
+                    ui.post(new Runnable() { public void run() { svc.appendNoteText("\n\n=== перевод ===\n" + tr); status.setText("Готов"); } });
+                } catch (final Exception e) {
+                    ui.post(new Runnable() { public void run() { status.setText("Перевод: " + e.getMessage()); } });
+                }
+            }
+        }, "transl-all").start();
+    }
+
+    void toggleLive() {
+        final SharedPreferences sp = getSharedPreferences("prefs", 0);
+        boolean on = !sp.getBoolean("liveTransl", false);
+        if (on) {
+            String pair = sp.getString("translPair", "ru-en");
+            if (!new TranslManager(this).pairComplete(pair)) {
+                Toast.makeText(this, "Сначала скачайте пару «" + pair + "» в Настройках", Toast.LENGTH_LONG).show();
+                return;
+            }
+        }
+        sp.edit().putBoolean("liveTransl", on).apply();
+        updateLiveBtn();
+        Toast.makeText(this, on ? "Переводить сразу: вкл" : "Переводить сразу: выкл", Toast.LENGTH_SHORT).show();
+    }
+
+    void updateLiveBtn() {
+        boolean on = getSharedPreferences("prefs", 0).getBoolean("liveTransl", false);
+        liveBtn.setText(on ? "⚡✓" : "⚡");
+        // setBackgroundColor() подменяет inset-drawable кнопки плоским цветом —
+        // плашка становится выше/шире соседей и «вылезает» из ряда. Красим
+        // родной фон тинтом: форма, скругления и отступы сохраняются.
+        if (on) {
+            // копия родного фона: mutate() вернул бы тот же объект и «заразил»
+            // зелёным и выключенное состояние
+            android.graphics.drawable.Drawable d = liveBtnBg.getConstantState() != null
+                ? liveBtnBg.getConstantState().newDrawable().mutate() : null;
+            if (d != null) {
+                d.setTint(Color.rgb(150, 210, 150));
+                liveBtn.setBackground(d);
+            } else {
+                liveBtn.setBackgroundColor(Color.rgb(150, 210, 150));
+            }
+        } else {
+            liveBtn.setBackground(liveBtnBg);
+        }
     }
 
     // ---------------- разрешения ----------------

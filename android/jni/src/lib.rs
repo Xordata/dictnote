@@ -8,6 +8,11 @@ use jni::JNIEnv;
 use std::ffi::{c_char, c_void, CString};
 use std::ptr;
 
+pub mod engine;
+mod marian;
+mod spm;
+mod with_tracing;
+
 // force-link the engine crate: its #[no_mangle] C symbols are resolved via the extern block below
 use tinyasr as _;
 
@@ -317,4 +322,40 @@ unsafe fn cstr_to_jstring(env: &mut JNIEnv, p: *const c_char) -> jstring {
     }
     let s = std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned();
     env.new_string(s).map(|j| j.into_raw()).unwrap_or(ptr::null_mut())
+}
+
+// ============================ перевод (Marian/OPUS через candle) ============================
+
+/// Загрузить пару из каталога pack. Handle или бросок с причиной.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_world_xor_dictnote_Native_nativeTranslLoad(mut env: JNIEnv, _cls: JClass, dir: JString) -> jlong {
+    let dir_s = get_str(&mut env, &dir);
+    match engine::load(&dir_s) {
+        Ok(t) => Box::into_raw(Box::new(t)) as jlong,
+        Err(e) => {
+            throw(&mut env, &format!("{e:#}"));
+            0
+        }
+    }
+}
+
+/// Перевести текст (многострочный — построчно). null + исключение при ошибке.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_world_xor_dictnote_Native_nativeTranslTranslate(mut env: JNIEnv, _cls: JClass, h: jlong, text: JString) -> jstring {
+    let text_s = get_str(&mut env, &text);
+    let t = unsafe { &mut *(h as *mut engine::Transl) };
+    match t.translate(&text_s) {
+        Ok(s) => env.new_string(s).map(|s| s.into_raw()).unwrap_or(ptr::null_mut()),
+        Err(e) => {
+            throw(&mut env, &format!("{e:#}"));
+            ptr::null_mut()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_world_xor_dictnote_Native_nativeTranslFree(_env: JNIEnv, _cls: JClass, h: jlong) {
+    if h != 0 {
+        unsafe { drop(Box::from_raw(h as *mut engine::Transl)) }
+    }
 }

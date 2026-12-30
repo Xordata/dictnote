@@ -23,4 +23,8 @@ public final class Native {
     public static native void nativeFileFinish(long f);
     public static native String nativeFileNext(long f); // -> JSON [{text,start,end}] or null
     public static native void nativeFileFree(long f);
+    // перевод (Marian/OPUS, candle)
+    public static native long nativeTranslLoad(String dir); // throws Exception
+    public static native String nativeTranslTranslate(long h, String text); // throws Exception
+    public static native void nativeTranslFree(long h);
 }

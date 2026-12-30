@@ -14,6 +14,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -68,6 +69,7 @@ public class DictService extends Service implements Dictation.Callback, FileTran
         super.onCreate();
         instance = this;
         mm = new ModelManager(this);
+        TranslManager.init(this);
         makeChannel();
         restoreNote();
         initEngine();
@@ -185,7 +187,8 @@ public class DictService extends Service implements Dictation.Callback, FileTran
     public void startDictation(String lang) {
         if (recording || !engineReady) return;
         // шапка сессии: таймкоды новой диктовки считаются с нуля — отделяем заголовком
-        if (text.length() > 0) {
+        // (в режиме «диалога» текст идёт в sink, шапка в заметку не пишется)
+        if (commitSink == null && text.length() > 0) {
             if (text.charAt(text.length() - 1) != '\n') text.append("\n");
             text.append("\n\n"); // две пустые строки перед сообщением
         }
@@ -210,6 +213,49 @@ public class DictService extends Service implements Dictation.Callback, FileTran
     // колбэки дикт-потока (приходят НЕ из UI-потока) -> переносим в main
     public void onEvents(final JSONArray ev) {
         main.post(new Runnable() { public void run() { applyEvents(ev); pushDisplay(); } });
+    }
+
+    // «двусторонняя» активити перехватывает коммиты себе (не в заметку)
+    public volatile java.util.function.Consumer<String> commitSink;
+    volatile long lastLagWarnMs; // предупреждение «телефон не успевает» — не чаще раза в 30 с
+
+    // живой перевод: каждый коммит сразу в очередь переводчика, результат — «↳ ...»
+    void maybeLiveTranslate(final String t) {
+        final SharedPreferences sp = getSharedPreferences("prefs", 0);
+        if (!sp.getBoolean("liveTransl", false)) return;
+        final String pair = sp.getString("translPair", "ru-en");
+        if (!new TranslManager(this).pairComplete(pair)) return;
+        final String src = "auto".equals(sp.getString("lang", "ru")) ? lastLangCode : sp.getString("lang", "ru");
+        final long t0 = System.currentTimeMillis();
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    final String tr = TranslManager.translate(pair, src, t);
+                    final long lag = System.currentTimeMillis() - t0;
+                    main.post(new Runnable() {
+                        public void run() {
+                            appendToText("\n↳ " + tr); saveNote(); pushDisplay();
+                            // очередь живого перевода отстала больше чем на 8 с — предупредить (не чаще раза в 30 с)
+                            long now = System.currentTimeMillis();
+                            if (lag > 8000 && now - lastLagWarnMs > 30000) {
+                                lastLagWarnMs = now;
+                                Toast.makeText(DictService.this,
+                                        "⚠ Телефон не успевает: перевод отстаёт от речи. Говорите короче или выключите «⚡ Переводить сразу»",
+                                        Toast.LENGTH_LONG).show();
+                            }
+                        }
+                    });
+                } catch (Exception e) {
+                    L.e("live translate", e);
+                }
+            }
+        }, "live-transl").start();
+    }
+
+    public void appendNoteText(final String s) {
+        main.post(new Runnable() {
+            public void run() { appendToText(s); saveNote(); pushDisplay(); }
+        });
     }
 
     public void onLevel(final int rms) {
@@ -275,13 +321,19 @@ public class DictService extends Service implements Dictation.Callback, FileTran
                 if (type.equals("commit")) {
                     String t = wordsText(o, "words");
                     if (t.isEmpty()) continue;
+                    if (commitSink != null) { commitSink.accept(t); continue; }
+                    // переводим БЕЗ таймкод-префикса: «(0:03)» на входе модели
+                    // провоцирует поток скобок/двоеточий вместо перевода
+                    final String forTransl = t;
                     if (withTime) {
                         double st = firstStart(o, "words");
                         if (st >= 0) t = "(" + fmtT(st) + ")" + (tsNewline() ? "\n" : " ") + t;
                     }
                     partial = "";
                     appendToText(t);
+                    maybeLiveTranslate(forTransl);
                 } else if (type.equals("replace")) {
+                    if (commitSink != null) continue; // «диалог» не переживает replace — коммиты уже в окне
                     String t = withTime ? paraWithTimes(o, "words", tsNewline()) : wordsText(o, "words");
                     partial = "";
                     text.setLength(Math.min(sessionStart, text.length()));

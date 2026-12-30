@@ -29,7 +29,7 @@ public class SettingsActivity extends Activity {
     ModelManager mm;
     final Handler ui = new Handler(Looper.getMainLooper());
 
-    Spinner langSpinner, srcSpinner;
+    Spinner langSpinner, srcSpinner, pairSpinner;
     CheckBox autoChk;
     LinearLayout modelsBox;
     android.app.AlertDialog dlDialog;
@@ -101,6 +101,21 @@ public class SettingsActivity extends Activity {
         modelsBox.setOrientation(LinearLayout.VERTICAL);
         box.addView(modelsBox);
 
+        // ---- перевод ----
+        box.addView(section("Перевод (OPUS, офлайн; ~300 МБ на пару)"));
+        final CheckBox liveChk = new CheckBox(this);
+        liveChk.setText("Переводить сразу (живой режим диктовки)");
+        liveChk.setChecked(sp.getBoolean("liveTransl", false));
+        liveChk.setOnCheckedChangeListener((v, on) -> { if (!loading) sp.edit().putBoolean("liveTransl", on).apply(); });
+        box.addView(liveChk);
+        pairSpinner = new Spinner(this);
+        box.addView(pairSpinner);
+        android.widget.Button dlPairsBtn = new android.widget.Button(this);
+        dlPairsBtn.setAllCaps(false);
+        dlPairsBtn.setText("⬇ Загрузить языки перевода…");
+        dlPairsBtn.setOnClickListener(v -> showPairPicker());
+        box.addView(dlPairsBtn);
+
         // ---- зеркало ----
         box.addView(section("Зеркало моделей"));
         EditText mirror = new EditText(this);
@@ -115,6 +130,18 @@ public class SettingsActivity extends Activity {
             }
         });
         box.addView(mirror);
+        EditText tmirror = new EditText(this);
+        tmirror.setInputType(android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        tmirror.setText(sp.getString("translMirror", ""));
+        tmirror.setHint("Зеркало перевода (пусто = " + TranslManager.DEFAULT_MIRROR + ")");
+        tmirror.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            public void afterTextChanged(Editable s) {
+                if (!loading) sp.edit().putString("translMirror", s.toString().trim()).apply();
+            }
+        });
+        box.addView(tmirror);
 
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
@@ -122,7 +149,124 @@ public class SettingsActivity extends Activity {
 
         buildLangSpinner();
         buildModelList();
+        buildPairSpinner();
         loading = false;
+    }
+
+    // ------- перевод: пары -------
+
+    TranslManager tm;
+
+    void buildPairSpinner() {
+        if (tm == null) tm = new TranslManager(this);
+        final List<TranslManager.Pair> ready = new ArrayList<>();
+        for (TranslManager.Pair p : tm.pairs())
+            if (tm.pairComplete(p.name)) ready.add(p);
+        List<String> labels = new ArrayList<>();
+        for (TranslManager.Pair p : ready) labels.add(p.label);
+        if (labels.isEmpty()) labels.add("— пары не загружены —");
+        pairSpinner.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, labels));
+        String cur = sp.getString("translPair", "ru-en");
+        for (int i = 0; i < ready.size(); i++)
+            if (ready.get(i).name.equals(cur)) { pairSpinner.setSelection(i); break; }
+        pairSpinner.setOnItemSelectedListener(sel(i -> {
+            if (i < ready.size()) sp.edit().putString("translPair", ready.get(i).name).apply();
+        }));
+    }
+
+    void showPairPicker() {
+        final android.app.AlertDialog[] holder = new android.app.AlertDialog[1];
+        android.widget.LinearLayout v = new android.widget.LinearLayout(this);
+        v.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        v.setPadding(pad, pad, 0, 0);
+        final TextView info = new TextView(this);
+        info.setText("Обновляю список…");
+        v.addView(info);
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        android.widget.ScrollView lsv = new android.widget.ScrollView(this);
+        lsv.addView(list);
+        v.addView(lsv);
+        holder[0] = new android.app.AlertDialog.Builder(this)
+                .setTitle("Языки перевода")
+                .setView(v)
+                .setPositiveButton("Закрыть", null)
+                .create();
+        holder[0].show();
+        tm.refreshManifest(new Runnable() {
+            public void run() {
+                ui.post(new Runnable() {
+                    public void run() {
+                        info.setText(tm.pairs().isEmpty() ? "Список недоступен (нет связи с зеркалом?)" : "Пара качается целиком (оба направления):");
+                        list.removeAllViews();
+                        for (final TranslManager.Pair p : tm.pairs()) {
+                            TextView row = new TextView(SettingsActivity.this);
+                            row.setTextSize(15);
+                            int pv = dp(8);
+                            row.setPadding(0, pv, dp(16), pv);
+                            boolean have = tm.pairComplete(p.name);
+                            row.setText((have ? "✓ " : "⬇ ") + p.label + "  (" + (p.size / 1048576) + " МБ)");
+                            row.setTextColor(have ? 0xff2e7d32 : 0xff333333);
+                            if (!have) row.setOnClickListener(x -> startPairDownload(p.name, holder[0], list));
+                            list.addView(row);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    void startPairDownload(final String pair, final android.app.AlertDialog parent, final LinearLayout list) {
+        if (dlDialog != null && dlDialog.isShowing()) { Toast.makeText(this, "Уже качается", Toast.LENGTH_SHORT).show(); return; }
+        dlText = new TextView(this);
+        dlText.setText("Скачиваю пару " + pair + "… 0%");
+        dlBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        dlBar.setMax(100);
+        LinearLayout v = new LinearLayout(this);
+        v.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        v.setPadding(pad, pad / 2, pad, 0);
+        v.addView(dlText);
+        v.addView(dlBar);
+        dlDialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("Скачивание пары перевода")
+                .setView(v)
+                .setCancelable(false)
+                .create();
+        dlDialog.show();
+        tm.downloadPair(pair, new TranslManager.Progress() {
+            public void onProgress(final int pct) {
+                ui.post(() -> {
+                    dlBar.setProgress(pct);
+                    dlText.setText("Скачиваю пару " + pair + "… " + pct + "%");
+                });
+            }
+            public void onDone(final String err) {
+                ui.post(() -> {
+                    if (dlDialog != null && dlDialog.isShowing()) dlDialog.dismiss();
+                    if (err != null) Toast.makeText(SettingsActivity.this, "Ошибка: " + err, Toast.LENGTH_LONG).show();
+                    else { sp.edit().putString("translPair", pair).apply(); Toast.makeText(SettingsActivity.this, "Пара " + pair + " загружена", Toast.LENGTH_SHORT).show(); }
+                    buildPairSpinner();
+                    if (parent != null && parent.isShowing()) showPairRefresh(list);
+                });
+            }
+        });
+    }
+
+    void showPairRefresh(LinearLayout list) {
+        list.removeAllViews();
+        for (final TranslManager.Pair p : tm.pairs()) {
+            TextView row = new TextView(this);
+            row.setTextSize(15);
+            int pv = dp(8);
+            row.setPadding(0, pv, dp(16), pv);
+            boolean have = tm.pairComplete(p.name);
+            row.setText((have ? "✓ " : "⬇ ") + p.label + "  (" + (p.size / 1048576) + " МБ)");
+            row.setTextColor(have ? 0xff2e7d32 : 0xff333333);
+            list.addView(row);
+        }
     }
 
     void buildLangSpinner() {

@@ -26,6 +26,11 @@
             android:name=".SettingsActivity"
             android:exported="false"
             android:label="Настройки" />
+        <activity
+            android:name=".TransactActivity"
+            android:exported="false"
+            android:label="Переговор"
+            android:windowSoftInputMode="stateHidden" />
         <service
             android:name=".DictService"
             android:exported="false"

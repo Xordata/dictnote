@@ -1061,6 +1061,23 @@ static class Ui
     public const string IconSave = "\uE74E";  // Segoe MDL2 Assets
     public const string IconCopy = "\uE8C8";   // Segoe MDL2 Assets
     public const string FfMissingFor = "для форматов кроме wav нужен ffmpeg.exe (положите рядом с приложением или добавьте в PATH)";
+    public const string TabTransl = "Перевод";
+    public const string LblFrom = "С:";
+    public const string LblTo = "В:";
+    public const string BtnTrans = "Перевести";
+    public const string TransBusy = "перевод...";
+    public const string TransDone = "переведено";
+    public const string TransEmpty = "нечего переводить";
+    public const string TransErrPrefix = "Ошибка: ";
+    public const string NoPython = "Python не найден. Установите Python 3.12 или укажите путь в реестре: HKCU\\Software\\DictNote\\Python";
+    public const string NoTranslDir = "файлы перевода не найдены (нужны transl_server.py и папка models)";
+    public const string TranslDied = "процесс перевода завершился (проверьте Python и ctranslate2)";
+    public const string EngineMissingFmt = "Модель движка «{0}» не скачана — положите её в папку с моделями перевода";
+    public const string CapTransEngine = "Движок перевода:";
+    public const string NllbAsk = "Модель NLLB (~630 МБ, один раз) ещё не скачана.\nСкачать сейчас? Перевод будет доступен по окончании.";
+    public const string NllbDlFmt = "модель NLLB: {0} — {1}%";
+    public const string NllbDone = "модель NLLB скачана — можно переводить";
+    public const string NllbFail = "скачивание NLLB не удалось: ";
 }
 
 static class Dpi
@@ -1073,6 +1090,222 @@ static class Dpi
         try { d = GetDpiForSystem(); } catch { }
         if (d < 96) d = 96;
         return d / 96f;
+    }
+}
+
+// ---------- Перевод: сайдкар python + CTranslate2 (JSON-lines через stdin/stdout) ----------
+class TItem
+{
+    public string Code; public string Name;
+    public TItem(string c, string n) { Code = c; Name = n; }
+    public override string ToString() { return Name; }
+}
+
+static class TranslLangs
+{
+    // коды ровно из shared_vocabulary.json данной конверсии NLLB (202 шт.)
+    public static readonly string[] Codes = new string[] {
+        "rus_Cyrl","eng_Latn","ukr_Cyrl","bel_Cyrl","pol_Latn","deu_Latn","fra_Latn",
+        "spa_Latn","ita_Latn","por_Latn","nld_Latn","swe_Latn","fin_Latn","ell_Grek","ces_Latn",
+        "slk_Latn","slv_Latn","hrv_Latn","srp_Cyrl","mkd_Cyrl","bul_Cyrl","ron_Latn","hun_Latn",
+        "tur_Latn","azj_Latn","kaz_Cyrl","kir_Cyrl","tat_Cyrl","bak_Cyrl","uzn_Latn","uig_Arab",
+        "khk_Cyrl","hye_Armn","kat_Geor","heb_Hebr","arb_Arab","pes_Arab","urd_Arab",
+        "hin_Deva","ben_Beng","tam_Taml","tha_Thai","lao_Laoo","vie_Latn","ind_Latn","zsm_Latn",
+        "zho_Hans","yue_Hant","jpn_Jpan","kor_Hang","swh_Latn","amh_Ethi" };
+    public static readonly string[] Names = new string[] {
+        "русский","английский","украинский","белорусский","польский","немецкий","французский",
+        "испанский","итальянский","португальский","нидерландский","шведский","финский","греческий",
+        "чешский","словацкий","словенский","хорватский","сербский","македонский","болгарский",
+        "румынский","венгерский","турецкий","азербайджанский","казахский","киргизский","татарский",
+        "башкирский","узбекский","уйгурский","монгольский","армянский","грузинский","иврит",
+        "арабский","персидский","урду","хинди","бенгальский","тамильский","тайский","лаосский",
+        "вьетнамский","индонезийский","малайский","китайский","кантонский","японский","корейский",
+        "суахили","амхарский" };
+    // язык ASR (ISO) -> код NLLB
+    public static string FromAsr(string iso)
+    {
+        switch ((iso ?? "").ToLowerInvariant())
+        {
+            case "ru": return "rus_Cyrl";
+            case "en": return "eng_Latn";
+            case "uk": return "ukr_Cyrl";
+            case "de": return "deu_Latn";
+            case "fr": return "fra_Latn";
+            case "es": return "spa_Latn";
+            case "it": return "ita_Latn";
+            case "pt": return "por_Latn";
+            case "pl": return "pol_Latn";
+            case "tr": return "tur_Latn";
+            case "ar": return "arb_Arab";
+            case "he": return "heb_Hebr";
+            case "zh": return "zho_Hans";
+            case "ja": return "jpn_Jpan";
+            case "ko": return "kor_Hang";
+            default: return "rus_Cyrl";
+        }
+    }
+}
+
+// NLLB-модель: проверка наличия и докачка (только десктоп, ~630 МБ один раз)
+static class Nllb
+{
+    public static readonly string[] Files = new string[] {
+        "config.json", "generation_config.json", "sentencepiece.bpe.model",
+        "shared_vocabulary.json", "special_tokens_map.json", "model.bin" };
+    public const string Base = "https://huggingface.co/Younicorn/nllb-200-distilled-600M-CT2/resolve/main/int8_float16/";
+    public static string Dir
+    {
+        get { string d = TranslClient.FindServer(); return d == null ? null : Path.Combine(d, "models", "nllb"); }
+    }
+    public static bool Present()
+    {
+        string d = Dir;
+        return d != null && File.Exists(Path.Combine(d, "model.bin")) &&
+               File.Exists(Path.Combine(d, "sentencepiece.bpe.model"));
+    }
+}
+
+class TranslClient
+{
+    public bool Ready;
+    public Dictionary<string, bool> Engines = new Dictionary<string, bool>();
+    Process proc;
+    StreamWriter si;
+    object wlock = new object();
+    Dictionary<int, Action<bool, string>> pending = new Dictionary<int, Action<bool, string>>();
+    int nextId;
+    MainForm ui;
+
+    public TranslClient(MainForm owner) { ui = owner; }
+
+    public static string FindPython()
+    {
+        string p = Reg.Get("Python", "");
+        if (p.Length > 0 && File.Exists(p)) return p;
+        string def = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            @"Programs\Python\Python312\python.exe");
+        if (File.Exists(def)) return def;
+        foreach (string dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+        {
+            try { string cand = Path.Combine(dir.Trim(), "python.exe"); if (dir.Length > 0 && File.Exists(cand)) return cand; }
+            catch { }
+        }
+        return null;
+    }
+
+    public static string FindServer()
+    {
+        string d = Reg.Get("TranslDir", "");
+        if (d.Length > 0 && File.Exists(Path.Combine(d, "transl_server.py"))) return d;
+        string local = Path.Combine(Paths.ExeDir, "transl");
+        if (File.Exists(Path.Combine(local, "transl_server.py"))) return local;
+        string dev = @"U:\AISess\transl";
+        if (File.Exists(Path.Combine(dev, "transl_server.py"))) return dev;
+        return null;
+    }
+
+    public bool Running { get { return proc != null && !proc.HasExited; } }
+
+    public bool Start(out string err)
+    {
+        err = null;
+        if (Running) return true;
+        Ready = false;
+        string py = FindPython();
+        string dir = FindServer();
+        if (py == null) { err = Ui.NoPython; return false; }
+        if (dir == null) { err = Ui.NoTranslDir; return false; }
+        ProcessStartInfo psi = new ProcessStartInfo(py,
+            "\"" + Path.Combine(dir, "transl_server.py") + "\" --models \"" + Path.Combine(dir, "models") + "\"");
+        psi.WorkingDirectory = dir;
+        psi.UseShellExecute = false;
+        psi.CreateNoWindow = true;
+        psi.RedirectStandardInput = true;
+        psi.RedirectStandardOutput = true;
+        psi.StandardOutputEncoding = new UTF8Encoding(false);
+        proc = new Process();
+        proc.StartInfo = psi;
+        try { proc.Start(); }
+        catch (Exception e) { err = e.Message; proc = null; return false; }
+        si = new StreamWriter(proc.StandardInput.BaseStream, new UTF8Encoding(false));
+        si.AutoFlush = true;
+        Thread t = new Thread(Reader);
+        t.IsBackground = true;
+        t.Start();
+        return true;
+    }
+
+    public void Stop()
+    {
+        try { if (proc != null && !proc.HasExited) proc.Kill(); } catch { }
+    }
+
+    public void Translate(string engine, string src, string tgt, string text, Action<bool, string> cb)
+    {
+        int id;
+        lock (wlock)
+        {
+            id = ++nextId;
+            lock (pending) pending[id] = cb;
+            string req = "{\"id\":" + id + ",\"engine\":\"" + engine + "\",\"src\":\"" + src +
+                         "\",\"tgt\":\"" + tgt + "\",\"text\":\"" + Esc(text) + "\"}";
+            try { si.WriteLine(req); si.Flush(); }
+            catch (Exception e) { lock (pending) pending.Remove(id); cb(false, e.Message); }
+        }
+    }
+
+    void UiInvoke(MethodInvoker a) { try { if (ui.IsHandleCreated) ui.BeginInvoke(a); } catch { } }
+
+    void Reader()
+    {
+        try
+        {
+            string line;
+            while ((line = proc.StandardOutput.ReadLine()) != null)
+            {
+                Dictionary<string, object> d = MiniJson.Parse(line) as Dictionary<string, object>;
+                if (d == null) continue;
+                if (d.ContainsKey("ready"))
+                {
+                    Engines = new Dictionary<string, bool>();
+                    Dictionary<string, object> eng = d["engines"] as Dictionary<string, object>;
+                    if (eng != null)
+                        foreach (KeyValuePair<string, object> kv in eng)
+                            Engines[kv.Key] = (kv.Value as string) == "true";
+                    UiInvoke(delegate { Ready = true; });
+                }
+                else if (d.ContainsKey("id"))
+                {
+                    int id = (int)(double)d["id"];
+                    bool ok = (d["ok"] as string) == "true";
+                    string txt = d.ContainsKey("text") ? (string)d["text"] : (d.ContainsKey("err") ? (string)d["err"] : "");
+                    Action<bool, string> cb;
+                    lock (pending) { if (pending.TryGetValue(id, out cb)) pending.Remove(id); else cb = null; }
+                    if (cb != null) { Action<bool, string> c = cb; string r = txt; UiInvoke(delegate { c(ok, r); }); }
+                }
+            }
+        }
+        catch { }
+        Ready = false;
+        List<Action<bool, string>> lost = new List<Action<bool, string>>();
+        lock (pending) { foreach (KeyValuePair<int, Action<bool, string>> kv in pending) lost.Add(kv.Value); pending.Clear(); }
+        foreach (Action<bool, string> cb in lost) { Action<bool, string> c = cb; UiInvoke(delegate { c(false, Ui.TranslDied); }); }
+    }
+
+    static string Esc(string s)
+    {
+        StringBuilder sb = new StringBuilder();
+        foreach (char c in s)
+        {
+            if (c == '"') sb.Append("\\\"");
+            else if (c == '\\') sb.Append("\\\\");
+            else if (c == '\n') sb.Append("\\n");
+            else if (c == '\r') sb.Append("\\r");
+            else if (c == '\t') sb.Append("\\t");
+            else if (c < ' ') sb.Append("\\u").Append(((int)c).ToString("x4"));
+            else sb.Append(c);
+        }
+        return sb.ToString();
     }
 }
 
@@ -1101,6 +1334,13 @@ public class MainForm : Form
     string[] langCodes = new string[] { "auto", "ru" };
     bool fileBusy;
     int renderedLen; // сколько уже дописано в rtbFile живым выводом
+    TabPage tabTransl;
+    ComboBox cbTSrc, cbTTgt;
+    Button btnTrans, btnCopyT;
+    RichTextBox rtbTIn, rtbTOut;
+    SplitContainer tsplit;
+    TranslClient tc;
+    bool tbusy, twarmed, nllbBusy;
 
     int S(int v) { return (int)(v * Dpi.Scale + 0.5f); }
 
@@ -1118,12 +1358,19 @@ public class MainForm : Form
         tabs.Dock = DockStyle.Fill;
         tabDict = new TabPage(Ui.TabDict);
         tabFile = new TabPage(Ui.TabFile);
+        tabTransl = new TabPage(Ui.TabTransl);
         tabHelp = new TabPage(Ui.TabHelp);
-        tabs.TabPages.AddRange(new TabPage[] { tabDict, tabFile, tabHelp });
+        tabs.TabPages.AddRange(new TabPage[] { tabDict, tabFile, tabTransl, tabHelp });
 
         BuildDictTab();
         BuildFileTab();
+        BuildTranslTab();
         BuildHelpTab();
+        tc = new TranslClient(this);
+        tabs.SelectedIndexChanged += delegate
+        {
+            if (tabs.SelectedTab == tabTransl) TranslTabEntered();
+        };
 
         StatusStrip ss = new StatusStrip();
         statusLabel = new ToolStripStatusLabel(Ui.Ready);
@@ -1177,6 +1424,7 @@ public class MainForm : Form
             }
             if (Reg.Get("Autosave", "1") == "1") TryAutosave();
             SaveSettings();
+            if (tc != null) tc.Stop();
         };
         if (autostart) { tabs.SelectedTab = tabDict; Shown += delegate { StartDict(); }; }
     }
@@ -1277,6 +1525,196 @@ public class MainForm : Form
         rtbFile.BringToFront();
     }
 
+    void BuildTranslTab()
+    {
+        Panel top = new Panel(); top.Dock = DockStyle.Top; top.Height = S(44);
+        Label l1 = new Label(); l1.Text = Ui.LblFrom; l1.SetBounds(S(8), S(14), S(24), S(20));
+        cbTSrc = new ComboBox(); cbTSrc.DropDownStyle = ComboBoxStyle.DropDownList;
+        cbTSrc.SetBounds(S(34), S(10), S(200), S(24));
+        Label l2 = new Label(); l2.Text = Ui.LblTo; l2.SetBounds(S(246), S(14), S(20), S(20));
+        cbTTgt = new ComboBox(); cbTTgt.DropDownStyle = ComboBoxStyle.DropDownList;
+        cbTTgt.SetBounds(S(268), S(10), S(200), S(24));
+        cbTSrc.SelectedIndexChanged += delegate
+        {
+            if (cbTSrc.SelectedItem != null) { Reg.Set("TSrc", ((TItem)cbTSrc.SelectedItem).Code); SyncOpusTgt(); }
+        };
+        cbTTgt.SelectedIndexChanged += delegate
+        {
+            // код пишем в реестр только когда он из текущего движка: opus-коды ("ru"/"en")
+            // не должны отравлять FLORES-список NLLB
+            if (cbTTgt.SelectedItem != null && Reg.Get("TransEngine", "opus") == "nllb")
+                Reg.Set("TTgt", ((TItem)cbTTgt.SelectedItem).Code);
+        };
+        btnTrans = new Button(); btnTrans.Text = Ui.BtnTrans; btnTrans.BackColor = Color.FromArgb(220, 245, 220);
+        btnTrans.SetBounds(S(480), S(8), S(120), S(28));
+        btnTrans.Click += delegate { DoTranslate(); };
+        Font iconFont = new Font("Segoe MDL2 Assets", 13f);
+        btnCopyT = new Button(); btnCopyT.Text = Ui.IconCopy; btnCopyT.Font = iconFont;
+        btnCopyT.SetBounds(S(608), S(8), S(44), S(28)); btnCopyT.Enabled = false;
+        btnCopyT.Click += delegate { CopyText(rtbTOut.Text); };
+        tips.SetToolTip(btnCopyT, Ui.TipCopy);
+        top.Controls.AddRange(new Control[] { l1, cbTSrc, l2, cbTTgt, btnTrans, btnCopyT });
+
+        tsplit = new SplitContainer();
+        tsplit.Dock = DockStyle.Fill;
+        tsplit.Orientation = Orientation.Horizontal;
+        tsplit.Panel1MinSize = S(60); tsplit.Panel2MinSize = S(60);
+        rtbTIn = new RichTextBox(); rtbTIn.Dock = DockStyle.Fill;
+        rtbTIn.Font = new Font("Segoe UI", 12f); rtbTIn.HideSelection = false;
+        rtbTOut = new RichTextBox(); rtbTOut.Dock = DockStyle.Fill;
+        rtbTOut.Font = new Font("Segoe UI", 12f); rtbTOut.ReadOnly = true; rtbTOut.HideSelection = false;
+        rtbTOut.TextChanged += delegate { btnCopyT.Enabled = rtbTOut.TextLength > 0; };
+        tsplit.Panel1.Controls.Add(rtbTIn);
+        tsplit.Panel2.Controls.Add(rtbTOut);
+        tabTransl.Controls.Add(tsplit);
+        tabTransl.Controls.Add(top);
+        tsplit.BringToFront();
+        BuildTranslLangs();
+    }
+
+    void BuildTranslLangs()
+    {
+        string eng = Reg.Get("TransEngine", "opus");
+        string keepS = cbTSrc.SelectedItem != null ? ((TItem)cbTSrc.SelectedItem).Code : null;
+        string keepT = cbTTgt.SelectedItem != null ? ((TItem)cbTTgt.SelectedItem).Code : null;
+        cbTSrc.Items.Clear(); cbTTgt.Items.Clear();
+        if (eng == "opus")
+        {
+            cbTSrc.Items.Add(new TItem("ru", "русский"));
+            cbTSrc.Items.Add(new TItem("en", "английский"));
+            cbTTgt.Items.Add(new TItem("ru", "русский"));
+            cbTTgt.Items.Add(new TItem("en", "английский"));
+            cbTTgt.Enabled = false;
+            SelectT(cbTSrc, keepS ?? Reg.Get("TSrc", "ru"), "ru");
+            SyncOpusTgt();
+        }
+        else
+        {
+            for (int i = 0; i < TranslLangs.Codes.Length; i++)
+            {
+                cbTSrc.Items.Add(new TItem(TranslLangs.Codes[i], TranslLangs.Names[i]));
+                cbTTgt.Items.Add(new TItem(TranslLangs.Codes[i], TranslLangs.Names[i]));
+            }
+            cbTTgt.Enabled = true;
+            SelectT(cbTSrc, keepS ?? Reg.Get("TSrc", "rus_Cyrl"), "rus_Cyrl");
+            SelectT(cbTTgt, keepT ?? Reg.Get("TTgt", "eng_Latn"), "eng_Latn");
+        }
+    }
+
+    void SyncOpusTgt()
+    {
+        if (Reg.Get("TransEngine", "opus") != "opus") return;
+        TItem s = cbTSrc.SelectedItem as TItem;
+        if (s == null) return;
+        SelectT(cbTTgt, s.Code == "ru" ? "en" : "ru", "en");
+    }
+
+    void SelectT(ComboBox cb, string code, string fallback)
+    {
+        for (int i = 0; i < cb.Items.Count; i++)
+            if (((TItem)cb.Items[i]).Code == code) { cb.SelectedIndex = i; return; }
+        if (fallback != null)
+            for (int i = 0; i < cb.Items.Count; i++)
+                if (((TItem)cb.Items[i]).Code == fallback) { cb.SelectedIndex = i; return; }
+        if (cb.Items.Count > 0) cb.SelectedIndex = 0;
+    }
+
+    void TranslTabEntered()
+    {
+        BuildTranslLangs();
+        try { if (tsplit.Height > S(160)) tsplit.SplitterDistance = tsplit.Height / 2; } catch { }
+        if (!twarmed)
+        {
+            twarmed = true;
+            string err;
+            tc.Start(out err); // прогрев сайдкара; ошибки всплывут при первом переводе
+        }
+        if (rtbTIn.TextLength == 0)
+        {
+            string src = StripTimes(fullText);
+            if (src.Trim().Length == 0 && rtbFile != null) src = rtbFile.Text;
+            if (src.Trim().Length > 0)
+            {
+                rtbTIn.Text = src;
+                string iso = lastLang == "auto" ? "ru" : lastLang;
+                if (Reg.Get("TransEngine", "opus") == "nllb") SelectT(cbTSrc, TranslLangs.FromAsr(iso), "rus_Cyrl");
+                else SelectT(cbTSrc, iso == "en" ? "en" : "ru", "ru");
+            }
+        }
+    }
+
+    void DoTranslate()
+    {
+        if (tbusy) return;
+        string text = rtbTIn.Text;
+        if (text.Trim().Length == 0) { statusLabel.Text = Ui.TransEmpty; return; }
+        TItem s = cbTSrc.SelectedItem as TItem, t = cbTTgt.SelectedItem as TItem;
+        if (s == null || t == null) return;
+        string eng = Reg.Get("TransEngine", "opus");
+        if (eng == "nllb" && !Nllb.Present())
+        {
+            if (MessageBox.Show(Ui.NllbAsk, "DictNote", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1) == DialogResult.Yes)
+                StartNllbDownload();
+            return;
+        }
+        string err;
+        if (!tc.Start(out err)) { rtbTOut.Text = Ui.TransErrPrefix + err; return; }
+        if (tc.Ready && tc.Engines.ContainsKey(eng) && !tc.Engines[eng])
+        { rtbTOut.Text = string.Format(Ui.EngineMissingFmt, eng == "opus" ? "OPUS" : "NLLB"); return; }
+        tbusy = true;
+        btnTrans.Enabled = false; btnTrans.Text = Ui.TransBusy;
+        tc.Translate(eng, s.Code, t.Code, text, delegate(bool ok, string res)
+        {
+            tbusy = false; btnTrans.Enabled = true; btnTrans.Text = Ui.BtnTrans;
+            rtbTOut.Text = ok ? res : Ui.TransErrPrefix + res;
+            if (ok) statusLabel.Text = Ui.TransDone;
+        });
+    }
+
+    void StartNllbDownload()
+    {
+        if (nllbBusy) return;
+        string dir = Nllb.Dir;
+        if (dir == null) { statusLabel.Text = Ui.NoTranslDir; return; }
+        nllbBusy = true;
+        levelBar.Visible = true; levelBar.Style = ProgressBarStyle.Continuous; levelBar.Value = 0;
+        Thread th = new Thread(delegate()
+        {
+            try
+            {
+                Directory.CreateDirectory(dir);
+                foreach (string f in Nllb.Files)
+                {
+                    string to = Path.Combine(dir, f);
+                    if (File.Exists(to) && new FileInfo(to).Length > 0) continue;
+                    using (WebClient wc = new WebClient())
+                    {
+                        string fname = f;
+                        wc.DownloadProgressChanged += delegate(object s, DownloadProgressChangedEventArgs e2)
+                        {
+                            SafeUi(delegate { progLabel.Text = string.Format(Ui.NllbDlFmt, fname, e2.ProgressPercentage); levelBar.Value = e2.ProgressPercentage; });
+                        };
+                        wc.DownloadFile(Nllb.Base + f, to + ".part");
+                    }
+                    if (File.Exists(to)) File.Delete(to);
+                    File.Move(to + ".part", to);
+                }
+                SafeUi(delegate
+                {
+                    nllbBusy = false; levelBar.Visible = false; progLabel.Text = "";
+                    statusLabel.Text = Ui.NllbDone;
+                    if (tc != null && tc.Running) tc.Stop(); // пусть перечитает наличие моделей при следующем переводе
+                });
+            }
+            catch (Exception e)
+            {
+                SafeUi(delegate { nllbBusy = false; levelBar.Visible = false; progLabel.Text = ""; statusLabel.Text = Ui.NllbFail + e.Message; });
+            }
+        });
+        th.IsBackground = true;
+        th.Start();
+    }
+
     void BuildHelpTab()
     {
         rtbHelp = new RichTextBox();
@@ -1310,19 +1748,26 @@ public class MainForm : Form
 "   иконки  /  — сохранить / копировать. Скорость ~30× времени записи.\r\n" +
 "   Совет: для чужой речи выбирайте язык явно — «авто» слушает только начало.\r\n" +
 "\r\n" +
-"4. НАСТРОЙКИ (ссылка внизу или F2)\r\n" +
+"4. ПЕРЕВОД (вкладка «Перевод»)\r\n" +
+"   Вверху — языки: «С:» (исходный, подставляется из диктовки) и «В:» (целевой).\r\n" +
+"   Текст берётся из диктовки/расшифровки автоматически, но можно вписать свой.\r\n" +
+"   «Перевести» — результат в нижнем окне, иконка — копировать. Движок\r\n" +
+"   выбирается в настройках: OPUS (рус↔англ, лёгкий) или NLLB (200 языков).\r\n" +
+"\r\n" +
+"5. НАСТРОЙКИ (ссылка внизу или F2)\r\n" +
 "   • Автосохранение текста: вкл/выкл и интервал (10 с … 5 мин).\r\n" +
 "   • Способ захвата: авто (сначала нативный waveIn, фолбэк ffmpeg) или только ffmpeg.\r\n" +
 "   • Микрофон: выбор из списка; при отключении устройства во время диктовки\r\n" +
 "     она остановится с сообщением — подключите и нажмите «● Начать» снова.\r\n" +
 "   • Таймкоды при диктовке — вставлять (мм:сс) перед каждым предложением.\r\n" +
 "   • Зеркало моделей — адрес локального http-сервера с .tzf (для сети без HF).\r\n" +
+"   • Движок перевода — OPUS (ru↔en) или NLLB (200 языков, модель ~600 МБ).\r\n" +
 "\r\n" +
-"5. ПРИВАТНОСТЬ\r\n" +
-"   Распознавание полностью локальное; аудио никуда не отправляется.\r\n" +
+"6. ПРИВАТНОСТЬ\r\n" +
+"   Распознавание и перевод полностью локальные; текст никуда не отправляется.\r\n" +
 "   Интернет нужен только скачать языковую модель (30–40 МБ, один раз).\r\n" +
 "\r\n" +
-"6. ОГРАНИЧЕНИЯ\r\n" +
+"7. ОГРАНИЧЕНИЯ\r\n" +
 "   Разбиение по голосам (диаризация) не поддерживается: модель распознаёт\r\n" +
 "   одну речь за раз. «Авто» определяет язык по началу записи.\r\n" +
 "\r\n" +
@@ -1884,6 +2329,10 @@ public class MainForm : Form
         {
             sf.ShowDialog(this); // значения уже применены на каждое изменение
             ApplyAutosave();
+            BuildTranslLangs(); // движок перевода мог смениться — комбобоксы перестроить сразу
+            if (Reg.Get("TransEngine", "opus") == "nllb" && !Nllb.Present() && !nllbBusy)
+                if (MessageBox.Show(Ui.NllbAsk, "DictNote", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1) == DialogResult.Yes)
+                    StartNllbDownload();
             // галочка «автоопределение» синхронизируется с выпадающим списком
             if (Reg.Get("AutoLang", "0") == "1" && Array.IndexOf(langCodes, "auto") >= 0 && LangCode != "auto")
             {
@@ -2047,21 +2496,27 @@ class SettingsForm : Form
         chkAutoLang.SetBounds(S(16), S(234), S(400), S(24));
         chkAutoLang.Checked = Reg.Get("AutoLang", "0") == "1";
 
-        Button ok = new Button(); ok.Text = Ui.Ok; ok.SetBounds(S(320), S(276), S(80), S(28)); ok.DialogResult = DialogResult.OK;
-        Button cancel = new Button(); cancel.Text = Ui.Cancel; cancel.SetBounds(S(408), S(276), S(80), S(28)); cancel.DialogResult = DialogResult.Cancel;
+        Label lte = new Label(); lte.Text = Ui.CapTransEngine; lte.SetBounds(S(16), S(266), S(120), S(20));
+        cbTE = new ComboBox(); cbTE.DropDownStyle = ComboBoxStyle.DropDownList; cbTE.SetBounds(S(150), S(262), S(330), S(24));
+        cbTE.Items.AddRange(new object[] { "OPUS — ru↔en (лёгкий, ~150 МБ)", "NLLB — 200 языков (~600 МБ)" });
+        cbTE.SelectedIndex = Reg.Get("TransEngine", "opus") == "nllb" ? 1 : 0;
 
-        ClientSize = new Size(S(500), S(320));
-        Controls.AddRange(new Control[] { chkAuto, ls, cbSec, lm, cbCap, lmic, cbMic, lmir, txtMirror, lmir2, chkTimes, chkAutoLang, ok, cancel });
+        Button ok = new Button(); ok.Text = Ui.Ok; ok.SetBounds(S(320), S(300), S(80), S(28)); ok.DialogResult = DialogResult.OK;
+        Button cancel = new Button(); cancel.Text = Ui.Cancel; cancel.SetBounds(S(408), S(300), S(80), S(28)); cancel.DialogResult = DialogResult.Cancel;
+
+        ClientSize = new Size(S(500), S(344));
+        Controls.AddRange(new Control[] { chkAuto, ls, cbSec, lm, cbCap, lmic, cbMic, lmir, txtMirror, lmir2, chkTimes, chkAutoLang, lte, cbTE, ok, cancel });
         // применяем сразу при изменении — закрытие крестиком не должно «съедать» настройку
         EventHandler save = delegate { SaveValues(); };
         chkAuto.CheckedChanged += save; cbSec.SelectedIndexChanged += save; cbCap.SelectedIndexChanged += save;
         cbMic.SelectedIndexChanged += save; txtMirror.Leave += save; chkTimes.CheckedChanged += save;
-        chkAutoLang.CheckedChanged += save;
+        chkAutoLang.CheckedChanged += save; cbTE.SelectedIndexChanged += save;
         AcceptButton = ok; CancelButton = cancel;
     }
 
     CheckBox chkTimes;
     CheckBox chkAutoLang;
+    ComboBox cbTE;
 
     void FillMics()
     {
@@ -2090,6 +2545,7 @@ class SettingsForm : Form
         Reg.Set("Mirror", txtMirror.Text.Trim());
         Reg.Set("TimesDict", chkTimes.Checked ? "1" : "0");
         Reg.Set("AutoLang", chkAutoLang.Checked ? "1" : "0");
+        Reg.Set("TransEngine", cbTE.SelectedIndex == 1 ? "nllb" : "opus");
     }
 }
 

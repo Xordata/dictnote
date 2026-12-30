@@ -63,6 +63,10 @@ public class MainActivity extends Activity {
     String debugFile, debugLang; // adb-отладка: am start --es debug_file <путь> --es debug_lang ru
 
     @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(Theme.wrap(base));
+    }
+
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         mm = new ModelManager(this);
@@ -82,6 +86,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (Theme.mismatch(this)) { recreate(); return; } // тему сменили в настройках
         // настройки из окна настроек: язык и «не гасить экран»
         SharedPreferences sp = getSharedPreferences("prefs", 0);
         String want = sp.getString("lang", "ru");

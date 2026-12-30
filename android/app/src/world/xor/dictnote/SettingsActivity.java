@@ -44,6 +44,10 @@ public class SettingsActivity extends Activity {
             "камера (CAMCORDER)", "без обработки (UNPROCESSED)" };
 
     @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(Theme.wrap(base));
+    }
+
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("Настройки");
@@ -56,6 +60,24 @@ public class SettingsActivity extends Activity {
         box.setPadding(pad, pad, pad, pad);
 
         // ---- язык диктовки ----
+        box.addView(section("Оформление"));
+        android.widget.RadioGroup themeGr = new android.widget.RadioGroup(this);
+        themeGr.setOrientation(android.widget.RadioGroup.VERTICAL);
+        String tm0 = sp.getString("theme", "auto");
+        String[][] tms = { { "auto", "Системная (как в Android)" }, { "light", "Светлая" }, { "dark", "Тёмная" } };
+        for (String[] t : tms) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(this);
+            rb.setId(View.generateViewId());
+            rb.setText(t[1]);
+            rb.setChecked(tm0.equals(t[0]));
+            final String val = t[0];
+            rb.setOnCheckedChangeListener((b, checked) -> {
+                if (checked) { sp.edit().putString("theme", val).apply(); recreate(); }
+            });
+            themeGr.addView(rb);
+        }
+        box.addView(themeGr);
+
         box.addView(section("Язык диктовки"));
         langSpinner = new Spinner(this);
         box.addView(langSpinner);

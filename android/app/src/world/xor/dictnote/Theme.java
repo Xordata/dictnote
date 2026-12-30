@@ -8,6 +8,28 @@ import android.content.res.Configuration;
 public final class Theme {
     private Theme() { }
 
+    // «theme» в prefs: auto | light | dark. wrap() подменяет uiMode контекста,
+    // чтобы values-night применялся и при принудительном выборе темы.
+    public static Context wrap(Context base) {
+        String t = base.getSharedPreferences("prefs", 0).getString("theme", "auto");
+        int mode = "light".equals(t) ? Configuration.UI_MODE_NIGHT_NO
+                 : "dark".equals(t)  ? Configuration.UI_MODE_NIGHT_YES : 0;
+        if (mode == 0) return base;
+        Configuration cfg = new Configuration(base.getResources().getConfiguration());
+        cfg.uiMode = (cfg.uiMode & ~Configuration.UI_MODE_NIGHT_MASK) | mode;
+        return base.createConfigurationContext(cfg);
+    }
+
+    // выбрана принудительная тема, а контекст активити ей не соответствует → recreate()
+    public static boolean mismatch(Context c) {
+        String t = c.getSharedPreferences("prefs", 0).getString("theme", "auto");
+        int want = "light".equals(t) ? Configuration.UI_MODE_NIGHT_NO
+                 : "dark".equals(t)  ? Configuration.UI_MODE_NIGHT_YES : 0;
+        if (want == 0) return false;
+        return (c.getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) != want;
+    }
+
     public static boolean dark(Context c) {
         return (c.getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;

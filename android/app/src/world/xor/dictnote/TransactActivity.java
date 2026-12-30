@@ -48,6 +48,10 @@ public class TransactActivity extends Activity {
     List<String> langs = new ArrayList<>(); // коды из загруженных пар
 
     @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(Theme.wrap(base));
+    }
+
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("Переговоры");

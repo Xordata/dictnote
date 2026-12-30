@@ -255,7 +255,7 @@ public class DictService extends Service implements Dictation.Callback, FileTran
                             if (lag > 8000 && now - lastLagWarnMs > 30000) {
                                 lastLagWarnMs = now;
                                 Toast.makeText(DictService.this,
-                                        "⚠ Телефон не успевает: перевод отстаёт от речи. Говорите короче или выключите «⚡ Переводить сразу»",
+                                        "⚠ Телефон отстаёт — переводы добавятся, но с задержкой. Говорите короче.",
                                         Toast.LENGTH_LONG).show();
                             }
                         }

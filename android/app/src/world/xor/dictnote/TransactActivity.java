@@ -264,7 +264,7 @@ public class TransactActivity extends Activity {
                         if (!cur.isEmpty() && !cur.endsWith("\n")) into.append("\n");
                         into.append(tr);
                         speakTr(tr, dst);
-                        status.setText(el > 8000 ? "⚠ Готово медленно — телефон не успевает за речью, говорите короче" : "Готов");
+                        status.setText(el > 8000 ? "Готово (телефон отстаёт — говорите короче)" : "Готов");
                     } });
                 } catch (final Exception e) {
                     ui.post(new Runnable() { public void run() { status.setText("Ошибка: " + e.getMessage()); } });
@@ -292,7 +292,7 @@ public class TransactActivity extends Activity {
                     ui.post(new Runnable() { public void run() {
                         to.setText(tr);
                         speakTr(tr, downward ? lb : lt);
-                        status.setText(el > 8000 ? "⚠ Готово медленно — телефон не успевает за речью, говорите короче" : "Готов");
+                        status.setText(el > 8000 ? "Готово (телефон отстаёт — говорите короче)" : "Готов");
                     } });
                 } catch (final Exception e) {
                     ui.post(new Runnable() { public void run() { status.setText("Ошибка: " + e.getMessage()); } });
@@ -312,7 +312,7 @@ public class TransactActivity extends Activity {
         "7. На главном экране «⚡ Переводить сразу» — живой перевод обычной диктовки (строки «↳»).\n" +
         "8. 🔊 Перевод озвучивается голосом телефона на языке окна-получателя (отключается в Настройках).\n" +
         "9. Диалог сохраняется в основную заметку: один заголовок «Переговоры начаты …» и реплики вида «(ru 30.12.2026 14:32) текст».\n\n" +
-        "Совет: если телефон не успевает переводить — говорите короче. О запаздывании приложение предупреждает.";
+        "Совет: если телефон отстаёт — переводы всё равно добавятся, просто с задержкой; говорите короче.";
 
     int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
 
